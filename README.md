@@ -104,13 +104,138 @@ The SQLite database at `data/jobs.sqlite3` stores:
 - `last_seen` timestamp (updated each run)
 - Filter pass/fail status with rejection reasons
 
+## Stage 2 — Location Restriction Evaluation
+
+After stage 1 produces `shortlist.json`, the second stage downloads each job's
+full description from the original job board and asks the configured AI model
+whether the description contains any **location-related restriction**
+(residency, employment country, work authorization, remote-work region,
+timezone) that conflicts with your configured location preferences
+(`locations` / `regions` in `config/filters.json`).
+
+Stage 1 is never modified: `shortlist.json` is only read, never written by
+stage 2. No new filtering, fetching of RemoteJobDaily, or re-running of
+stage-1 logic happens here.
+
+```bash
+# Full run: download descriptions (8 concurrent workers) + AI evaluation
+python3 scripts/evaluate_job_locations.py
+
+# Reuse cached descriptions, re-run only the AI evaluation
+python3 scripts/evaluate_job_locations.py --skip-download --reevaluate
+
+# Force fresh downloads and fresh evaluations
+python3 scripts/evaluate_job_locations.py --refresh --reevaluate
+
+# Custom input/output
+python3 scripts/evaluate_job_locations.py \
+  --input data/processed/shortlist.json \
+  --output-dir data/processed \
+  --workers 4
+```
+
+### Options
+
+| Flag | Effect |
+|------|--------|
+| `--input` | Shortlist JSON to read (default `data/processed/shortlist.json`) |
+| `--output-dir` | Where all outputs are written (default `data/processed`) |
+| `--workers` | Download thread count (default 8) |
+| `--refresh` | Re-download all descriptions even if cached |
+| `--skip-download` | Skip downloading; evaluate saved descriptions |
+| `--reevaluate` | Ignore cached AI evaluations and re-run them |
+| `--config` | Filters config to read location preferences from |
+
+### How It Works
+
+**Phase 1 — concurrent download.** Descriptions are downloaded with a
+`ThreadPoolExecutor` (default 8 workers). A per-domain throttle (max 2
+concurrent requests, 0.5 s minimum interval) keeps requests polite. HTTP 4xx
+responses (blocked/not-found pages) are reported, never retried or bypassed;
+5xx/timeouts are retried with backoff. Descriptions are extracted from
+JSON-LD `JobPosting` structured data when present, otherwise from
+well-known description containers, otherwise a generic block-level render of
+the page body with navigation/footer/cookie chrome removed. Pages that yield
+only cookie notices or navigation are rejected.
+
+**Phase 2 — sequential AI evaluation.** Each description is sent, one at a
+time and in order, to the model configured in `opencode.json` (the build
+agent's model, resolved via its provider's `baseURL` — an OpenAI-compatible
+`/chat/completions` endpoint). The model receives the job title, company,
+location metadata, your configured location preferences, and the full
+description, and must return structured JSON: decision
+(`compatible` / `incompatible` / `uncertain`), restriction types, and exact
+quotes as evidence. Every quote is verified against the description text;
+unverifiable quotes are discarded. A restriction flag contradicted by a
+`compatible` decision is downgraded to `uncertain`. When in doubt the model
+must prefer `uncertain` over rejecting.
+
+The AI call uses only the endpoint and model declared in `opencode.json`;
+nothing is hardcoded or invented. AI failures are recorded as errors (never
+treated as compatible) and are retried on the next run.
+
+### Caching
+
+- **Descriptions** are cached by content hash + stable job id (`source_id`,
+  falling back to URL). A cached description is reused when the URL is
+  unchanged; `--refresh` forces re-download; `--skip-download` skips the
+  download phase entirely. A failed re-download never destroys a previously
+  successful description.
+- **Evaluations** are cached by job id + description content hash + config
+  hash (of your location preferences) + prompt version. Changing
+  `config/filters.json` locations/regions, updating a description, or bumping
+  the prompt version automatically triggers re-evaluation. `--reevaluate`
+  forces it unconditionally.
+
+### Stage 2 Output Files
+
+```
+data/processed/job_descriptions.json          — Descriptions + metadata (all jobs)
+data/processed/description_download_report.json — Per-job download status/errors
+data/processed/location_evaluations.json      — Full AI evaluation state (cache source)
+data/processed/location_approved.json         — decision: compatible ⭐
+data/processed/location_rejected.json         — decision: incompatible
+data/processed/location_review.json           — uncertain / AI errors / missing descriptions
+```
+
+All exports preserve every original job field, attach the description text,
+and are written atomically. Jobs with no downloadable description or AI
+errors always land in `location_review.json` for manual review.
+
+### What the AI Checks (and Does Not Check)
+
+The model detects **only** location restrictions relevant to where you can
+live and work:
+
+- Residency requirements ("must reside in Germany")
+- Employment-country limits ("we can only employ candidates in the US")
+- Work authorization requirements (citizenship, clearance, visa sponsorship)
+- Remote-work region limits ("remote within Europe only")
+- Timezone overlap requirements
+
+It explicitly does **not** treat company headquarters, office, or team
+location mentions as restrictions (e.g. "HQ in New York, fully remote" is
+compatible). It also does **not** evaluate skills, salary, seniority, or CV
+suitability — those remain stage-1/filter concerns.
+
+### Known Extraction Limitations
+
+- Some job boards block automated requests (HTTP 403) or serve content only
+  via JavaScript; those jobs appear as download failures and go to review.
+- HTML structure varies per board, so extraction falls back to a generic
+  render when no structured description container exists; very sparse pages
+  are rejected rather than misreported.
+- The AI's judgment is a filter, not a guarantee: ambiguous listings are
+  routed to `location_review.json` for human review by design.
+
 ## Running Tests
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-All 39 tests should pass.
+All 139 tests should pass (71 stage-1 + 68 stage-2). No test makes real
+external HTTP or AI requests — all network and model interactions are mocked.
 
 ## Troubleshooting
 
@@ -147,18 +272,20 @@ Yes:
 ```
 job-hunter/
 ├── scripts/
-│   ├── update_jobs.py          # Main pipeline entry point
+│   ├── update_jobs.py          # Stage 1 pipeline entry point
+│   ├── evaluate_job_locations.py # Stage 2: description download + AI location check
 │   └── validate_search.py      # Search validation utility
 ├── src/remotejobdaily/
 │   ├── source.py               # Fetch and normalize
 │   ├── search_index.py         # Search-index implementation
 │   └── pipeline.py             # Storage and filtering
 ├── config/
-│   └── filters.json            # Filter configuration
+│   └── filters.json            # Filter configuration (+ location preferences for stage 2)
 ├── tests/
-│   ├── test_update_pipeline.py # 30 pipeline tests
+│   ├── test_update_pipeline.py # Pipeline tests
 │   ├── test_pipeline.py        # Core pipeline tests
-│   └── test_search_index.py    # Search-index tests
+│   ├── test_search_index.py    # Search-index tests
+│   └── test_evaluate_job_locations.py # Stage 2 tests (mocked HTTP + AI)
 ├── data/
 │   ├── raw/remotejobdaily/     # Raw snapshots and shards
 │   ├── processed/              # Exported JSON files
@@ -175,12 +302,12 @@ This implementation:
 ✅ Applies all configured filters deterministically  
 ✅ Exports JSON with atomic writes  
 ✅ Tracks job history with deduplication  
+✅ Downloads job descriptions concurrently and evaluates location restrictions with the configured AI model (stage 2)  
 
 This implementation does NOT:
 
 ❌ Run automatically on a schedule  
-❌ Fetch full job descriptions  
-❌ Use AI evaluation  
+❌ Fetch full job descriptions in stage 1 (stage 2 does this separately)  
 ❌ Compare jobs against a CV  
 
 ## License

@@ -2,4 +2,4 @@ __pycache__/
 *.py[cod]
 .venv/
 data/processed/*
-data/raw/remotejobdaily/shards/
+data/raw/*
