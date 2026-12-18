@@ -1,0 +1,29 @@
+from __future__ import annotations
+import argparse, re, sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from remotejobdaily.source import fetch_text
+from remotejobdaily.search_index import query_tokens
+
+p = argparse.ArgumentParser(description="Download RemoteJobDaily search-index shards for query terms")
+p.add_argument("query", help="Search query whose word-index shards should be downloaded")
+p.add_argument("--out", type=Path, default=ROOT / "data/raw/remotejobdaily/shards")
+a = p.parse_args()
+a.out.mkdir(parents=True, exist_ok=True)
+names = sorted({re.sub(r"[^a-z0-9]", "_", token[:2]) for token in query_tokens(a.query)})
+for name in names:
+    path = a.out / f"{name}.json"
+    if path.exists():
+        print(f"cached {path.name}")
+        continue
+    url = f"https://remotejobdaily.com/s/{name}.json"
+    try:
+        body = fetch_text(url)
+        if not body.lstrip().startswith("{"):
+            raise ValueError("response was not a JSON object")
+        path.write_text(body, encoding="utf-8")
+        print(f"saved {path}")
+    except Exception as exc:
+        print(f"failed {url}: {exc}", file=sys.stderr)
+        raise SystemExit(1)

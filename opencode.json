@@ -1,0 +1,75 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "compaction": {
+    "auto": true,
+    "buffer": "15%"
+  },
+  "providers": {
+   "janas": {
+      "name": "Janas Local",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1"
+      },
+      "models": {
+        "qwen3.8-27b-ud-q4kxl": {
+          "name": "Qwen 3.8 27B UD Q4K XL",
+          "limit": {
+            "context": 65536,
+            "output": 32768
+          }
+        },
+        "qwen4-35b-a3b-gq4km": {
+          "name": "Qwen4-35B-A3B",
+          "limit": {
+            "context": 65536,
+            "output": 32768
+          }
+        }
+      }
+    },
+    "ollama": {
+      "models": {
+        "glm-4.7-flash:latest": {
+          "limit": {
+            "context": 32768,
+            "output": 16384
+          }
+        },
+        "qwen4:35b-a3b-q4_K_M": {
+          "limit": {
+            "context": 32768,
+            "output": 16384
+          }
+        }
+      }
+    }
+ },
+  "agent": {
+    "build": {
+      "mode": "primary",
+      "model": "janas/qwen4-35b-a3b-gq4km",
+      "permission": {
+        "edit": "allow",
+        "bash": "allow"
+      }
+    },
+    "plan": {
+      "mode": "primary",
+      "model": "janas/qwen4-35b-a3b-gq4km",
+      "permission": {
+        "edit": "deny",
+        "bash": "deny"
+      }
+    },
+    "code-reviewer": {
+      "description": "Reviews code for best practices and potential issues",
+      "mode": "subagent",
+      "model": "janas/qwen4-35b-a3b-gq4km",
+      "prompt": "You are a code reviewer. Focus on security, performance, and maintainability.",
+      "permission": {
+        "edit": "deny"
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "include_keywords": ["angular", "react"],
+  "exclude_keywords": [],
+  "locations": ["Remote job", "International", "Remote", "Remote - Global", "Virtual (Remote)", "Virtual", "Anywhere"],
+  "regions": ["Europe", "Worldwide"],
+  "categories": [],
+  "contract_types": [],
+  "seniority": [],
+  "minimum_salary_value": null,
+  "exclude_companies": [],
+  "posted_within_days": 2,
+  "notes": "Starter defaults only. Review and edit before using for daily filtering. Empty include_keywords means no keyword requirement."
+}
