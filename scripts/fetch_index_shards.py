@@ -1,17 +1,18 @@
 from __future__ import annotations
-import argparse, re, sys
+import argparse, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from remotejobdaily.source import fetch_text
-from remotejobdaily.search_index import query_tokens
+from remotejobdaily.search_index import query_tokens, shard_name
 
 p = argparse.ArgumentParser(description="Download RemoteJobDaily search-index shards for query terms")
 p.add_argument("query", help="Search query whose word-index shards should be downloaded")
 p.add_argument("--out", type=Path, default=ROOT / "data/raw/remotejobdaily/shards")
 a = p.parse_args()
 a.out.mkdir(parents=True, exist_ok=True)
-names = sorted({re.sub(r"[^a-z0-9]", "_", token[:2]) for token in query_tokens(a.query)})
+# One-character tokens never use the index (site wordHits() returns empty), so no shard is needed.
+names = sorted({shard_name(token) for token in query_tokens(a.query) if len(token) >= 2})
 for name in names:
     path = a.out / f"{name}.json"
     if path.exists():

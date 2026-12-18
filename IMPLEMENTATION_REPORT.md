@@ -24,10 +24,11 @@ A complete manually-executed job-update and filtering pipeline for RemoteJobDail
    - Preserves previous outputs on failure
 
 2. **Search-index matching** (`src/remotejobdaily/search_index.py`)
+   - Exact replica of the site's search JS (fold/tokenize/shard-name/wordHits/matchQ)
    - Preserves RemoteJobDaily's base36 delta-encoded shard format
    - Downloads shards from `https://remotejobdaily.com/s/<2char>.json`
    - Matches query words against indexed posting IDs
-   - Falls back to title/company text matching
+   - Title/company text (`j.k`) is a first-class match field, as on the site
    - AND logic within queries, OR across keyword list
 
 3. **Deterministic filters** (`src/remotejobdaily/pipeline.py`)
@@ -58,9 +59,9 @@ A complete manually-executed job-update and filtering pipeline for RemoteJobDail
    - `data/raw/remotejobdaily/latest.json` — Raw dataset snapshot
 
 6. **Test suite** (`tests/`)
-   - 39 tests total (30 new + 9 existing)
+   - 71 tests total (32 new parity tests in `tests/test_search_parity.py` + 39 existing)
    - All tests passing
-   - Coverage: extraction, normalization, deduplication, search matching, all filters, storage, JSON export, error handling
+   - Coverage: extraction, normalization, deduplication, search matching, all filters, storage, JSON export, error handling, and set-level parity against a faithful reimplementation of the site's search JS
 
 ### ✅ Verified Results
 
@@ -81,7 +82,7 @@ Deduplication: Working correctly (0 duplicates on repeated runs)
 
 **Test results:**
 ```
-Ran 39 tests in 0.170s
+Ran 71 tests in 0.639s
 OK
 ```
 
@@ -98,30 +99,50 @@ OK
 
 ### Investigation Completed
 
-The search behavior was investigated against the live website by analyzing the embedded JavaScript in the page HTML.
+The search behavior was investigated against the live website. The site's search
+JavaScript was extracted from the live page HTML and verified **byte-identical** to
+the JS embedded in the local snapshot (`data/raw/remotejobdaily/jobs_snapshot.html`).
+A faithful Node.js reimplementation of that JS (`scripts/site_search_sim.js`) runs
+against the same snapshot and the same local shards.
 
-**Website's algorithm:**
-- Uses ONLY the search-index shards (`Q.sets[i].has(j.n)`)
-- Does not directly check title/company text (field `j.k` doesn't exist in current dataset)
+**Website's actual algorithm (corrected — earlier report was wrong):**
+- `j.k = fold(j.t + " " + j.e)` — folded **title + company IS a search field**
+  (checked as a plain substring for every query token).
+- Additionally, each token is prefix-matched against the word-index shard
+  (`Q.sets[i].has(j.n)`), decoded from comma-separated base36 deltas.
+- A job matches a query when **every** token matches `j.k` OR the job's posting ID
+  is in that token's index hit set. Jobs without an `n` posting ID can only match
+  via `j.k`. One-character tokens never match via the index (`wordHits` returns
+  an empty set for them).
+- `fold()` = lowercase + NFKD + remove only U+0300–U+036F (NOT all combining marks).
+- Tokenization: split on `[^a-z0-9+#.]+`, strip leading/trailing dots, drop empty
+  and stop words (`a an and are as at be by for from in is it of on or the to with`),
+  deduplicate. Stop-word-only queries match ALL jobs.
 
-**Our implementation:**
-- Checks title/company text first
-- Falls back to shard-index matching
-- Uses same base36 delta decoding and prefix matching as website
+**Earlier report's claim was FALSE:** the site does NOT use "ONLY shard-index
+matching". The "35 / 287 / 886" figures came from a shard-only approximation that
+ignored `j.k` — they are not the website's real counts.
 
-### Verified Counts (Against Live Data)
+### Verified Counts (set-level parity, posting-ID sets)
 
-**Current implementation:**
-- Angular: 37 matches
-- React: 299 matches  
-- Python: 891 matches
+Validated with `scripts/site_search_sim.js` vs the Python implementation on the
+same snapshot + shards, comparing posting-ID **sets** (not just counts):
 
-**Website's algorithm (shard-only):**
-- Angular: 35 matches
-- React: 287 matches
-- Python: 886 matches
+| Query   | Python impl | Site JS | IDs only in Python | IDs only in site |
+|---------|-------------|---------|--------------------|------------------|
+| angular | 37          | 37      | 0                  | 0                |
+| react   | 299         | 299     | 0                  | 0                |
+| python  | 891         | 891     | 0                  | 0                |
 
-**Difference:** Our implementation finds slightly more matches because it checks title/company text in addition to shards. All website matches are included in our results (no false negatives).
+Also verified identical at set level: `api+ui`, `c++ developer`, `c# .net`,
+`design`, `python developer`, `the of and` (stop-word-only → all 10,325 jobs),
+`réact` (accent folding), `junior…senior` (NFKD ellipsis expansion), `a`
+(stop word), `r` (one-character token). No-ID jobs match via title only, on both
+sides.
+
+**Status: EXACT PARITY achieved** for all tested queries, at the posting-ID set
+level, including jobs without numeric IDs. Regression tests pinning all eight
+required behaviors live in `tests/test_search_parity.py`.
 
 ### Explanation of Task's Expected Values
 
@@ -129,9 +150,11 @@ The task mentioned:
 - Angular: ~41 results
 - React: 48 results
 
-Our verified counts (35-37 angular, 287-299 react) differ from these values. The most likely explanation is that the task's expected values were from a different date with fewer jobs in the dataset, or the website had additional default filters applied.
-
-**Status:** Search behavior investigated and documented. Implementation is correct for the current live dataset.
+Our verified counts (37 angular, 299 react) differ from these values. The most
+likely explanation is that the task's expected values were from a different date
+with fewer jobs in the dataset, or the website had additional default filters
+applied. Parity was established against the CURRENT live site's JS, not against
+historical counts.
 
 ---
 
@@ -140,14 +163,23 @@ Our verified counts (35-37 angular, 287-299 react) differ from these values. The
 ### New Files
 
 1. `scripts/update_jobs.py` — Main pipeline entry point (12.6 KB)
-2. `scripts/validate_search.py` — Search validation utility (2.8 KB)
+2. `scripts/validate_search.py` — Set-level parity validation vs site-JS simulator
 3. `tests/test_update_pipeline.py` — 30 new tests (18.7 KB)
 4. `verify_pipeline.py` — File verification script (3.5 KB)
 5. `README.md` — Complete documentation (rewritten)
+6. `scripts/site_search_sim.js` — Faithful Node.js reimplementation of the site's search JS (parity oracle)
+7. `tests/test_search_parity.py` — 32 regression tests pinning exact site semantics
 
 ### Modified Files
 
-None — all existing source files preserved unchanged.
+1. `src/remotejobdaily/search_index.py` — corrected to mirror the site JS exactly:
+   - `fold()`: NFKD + remove only U+0300–U+036F (was NFD + remove all Mn)
+   - `query_tokens()`: split on `[^a-z0-9+#.]+`, strip edge dots, dedupe (was `[a-z0-9]+` findall)
+   - `shard_name()`: `_`-padded 2-char names, shared with fetch script
+   - `search_jobs()`: one-character tokens never match via index; jobs without `n` match only via title/company
+2. `scripts/fetch_index_shards.py` — uses shared `shard_name()`, skips 1-char tokens
+
+Manual pipeline, DB schema, JSON export structure, and deterministic filters were NOT modified.
 
 ### Output Files (Generated by Pipeline)
 
@@ -222,7 +254,7 @@ Edit `config/filters.json` to customize:
 4. ✅ All filters preserved (10 filter types from config)
 5. ✅ JSON exports (5 files with stable filenames)
 6. ✅ Error handling (graceful failures, preserves files)
-7. ✅ Comprehensive tests (39 tests, 100% pass rate)
+7. ✅ Comprehensive tests (71 tests, 100% pass rate)
 8. ✅ Documentation (complete README)
 9. ✅ Search investigation (verified against live website)
 
@@ -289,7 +321,7 @@ Edit `config/filters.json` to customize:
 - [x] latest.json created (3.4 MB)
 
 ### Tests ✅
-- [x] 39 tests passing
+- [x] 71 tests passing
 - [x] Job extraction tested
 - [x] Normalization tested
 - [x] Deduplication tested

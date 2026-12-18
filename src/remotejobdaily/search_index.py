@@ -33,15 +33,49 @@ def load_shard(path: Path) -> dict[str, str]:
 
 
 def fold(value: str) -> str:
-    value = unicodedata.normalize("NFD", value.lower())
-    return "".join(ch for ch in value if unicodedata.category(ch) != "Mn")
+    """Mirror the site's fold(): lowercase, NFKD, drop only U+0300-U+036F.
+
+    The site JS is ``s.toLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "")``.
+    NFKD (not NFD) expands compatibility characters (e.g. ``…`` -> ``...``,
+    ``\\xa0`` -> space, full-width forms), and only combining marks in the
+    U+0300-U+036F block are removed (not every ``Mn`` character).
+    """
+    value = unicodedata.normalize("NFKD", value.lower())
+    return "".join(ch for ch in value if not ("\u0300" <= ch <= "\u036f"))
+
+
+# Same stop-word list as the site's STOP set.
+STOP_WORDS = frozenset(
+    "a an and are as at be by for from in is it of on or the to with".split()
+)
 
 
 def query_tokens(query: str) -> list[str]:
-    # Mirrors the site's lowercasing/diacritic folding and word tokenization.
-    words = re.findall(r"[a-z0-9]+", fold(query))
-    stop = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of", "on", "or", "the", "to", "with"}
-    return [word for word in words if word not in stop]
+    """Tokenize a query exactly like the site's terms().
+
+    Site: ``fold(q).split(/[^a-z0-9+#.]+/)`` then strip leading/trailing dots,
+    drop empty/stop words, and deduplicate (first occurrence wins, order kept).
+    Unlike ``[a-z0-9]+`` findall, ``+``, ``#`` and ``.`` are kept INSIDE tokens.
+    """
+    folded = fold(query)
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for word in re.split(r"[^a-z0-9+#.]+", folded):
+        word = re.sub(r"^\.+|\.+$", "", word)
+        if word and word not in STOP_WORDS and word not in seen:
+            seen.add(word)
+            tokens.append(word)
+    return tokens
+
+
+def shard_name(token: str) -> str:
+    """Mirror the site's shardName(): first two chars, non-alnum -> ``_``.
+
+    One-character tokens get a trailing ``_`` pad (e.g. ``r`` -> ``r_``) so the
+    shard file name always has two characters.
+    """
+    name = "".join(ch if ch.isascii() and ch.isalnum() else "_" for ch in token[:2])
+    return name if len(name) == 2 else name + "_"
 
 
 def hits_for_prefix(shard: dict[str, str], prefix: str) -> set[int]:
@@ -53,27 +87,38 @@ def hits_for_prefix(shard: dict[str, str], prefix: str) -> set[int]:
 
 
 def search_jobs(dataset: dict[str, Any], shard_dir: Path, query: str) -> list[dict[str, Any]]:
-    """Approximate the site's ANDed search: each token must match title/company or index."""
+    """Reproduce the site's search: each token must match title/company or index.
+
+    Mirrors the site's matchQ(): a job matches when EVERY query token matches
+    the folded title+company substring (``j.k``) OR the job's posting ID is in
+    that token's word-index hit set. Jobs without an ``n`` posting ID can only
+    match via title/company. One-character tokens never match via the index
+    (the site's wordHits() returns an empty set for them).
+    """
     tokens = query_tokens(query)
     jobs = dataset.get("jobs", [])
     if not tokens:
         return jobs[:]
     shard_cache: dict[str, dict[str, str]] = {}
-    result = []
     hit_cache: dict[str, set[int]] = {}
+    result = []
     for job in jobs:
         text = fold(f"{job.get('t', '')} {job.get('e', '')}")
         matched = True
         for token in tokens:
             if token in text:
                 continue
-            shard_name = re.sub(r"[^a-z0-9]", "_", token[:2])
-            if shard_name not in shard_cache:
-                path = shard_dir / f"{shard_name}.json"
-                shard_cache[shard_name] = load_shard(path) if path.exists() else {}
+            posting_id = job.get("n")
+            if posting_id is None or len(token) < 2:
+                matched = False
+                break
+            name = shard_name(token)
+            if name not in shard_cache:
+                path = shard_dir / f"{name}.json"
+                shard_cache[name] = load_shard(path) if path.exists() else {}
             if token not in hit_cache:
-                hit_cache[token] = hits_for_prefix(shard_cache[shard_name], token)
-            if job.get("n") is None or job["n"] not in hit_cache[token]:
+                hit_cache[token] = hits_for_prefix(shard_cache[name], token)
+            if posting_id not in hit_cache[token]:
                 matched = False
                 break
         if matched:
@@ -84,7 +129,7 @@ def search_jobs(dataset: dict[str, Any], shard_dir: Path, query: str) -> list[di
 def ensure_query_shards(query: str, shard_dir: Path) -> None:
     """Download any missing RemoteJobDaily index shards needed by query."""
     shard_dir.mkdir(parents=True, exist_ok=True)
-    names = sorted({re.sub(r"[^a-z0-9]", "_", token[:2]) for token in query_tokens(query)})
+    names = sorted({shard_name(token) for token in query_tokens(query) if len(token) >= 2})
     for name in names:
         path = shard_dir / f"{name}.json"
         if path.exists():
