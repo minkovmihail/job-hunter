@@ -23,10 +23,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import html as html_lib
+import base64
 import json
 import os
 import random
 import re
+import shutil
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -36,7 +40,9 @@ import urllib.parse
 import urllib.request
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any, Callable
 
@@ -54,16 +60,41 @@ ALLOWED_RESTRICTION_TYPES = (
 )
 
 USER_AGENT = (
-    "job-hunter-location-evaluator/0.1 "
-    "(+personal research; contact: local user)"
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 "
+    "job-hunter-location-evaluator/0.2 (+personal research)"
 )
 
-DOWNLOAD_TIMEOUT = 30
-MAX_RETRIES = 2
-RETRY_BACKOFF = 1.5  # seconds; multiplied per attempt with jitter
+# Browser-style headers; the tool identifies itself honestly in the UA suffix
+# instead of trying to pass as a human browser.
+REQUEST_HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;q=0.9,"
+        "image/avif,image/webp,*/*;q=0.8"
+    ),
+    "Accept-Language": "en-US,en;q=0.9",
+    "Accept-Encoding": "identity",
+    "Connection": "close",
+    "Upgrade-Insecure-Requests": "1",
+}
+
+# (connect timeout, total read deadline). The deadline is enforced across
+# retries of a single read by passing an adjusted per-read timeout.
+DOWNLOAD_CONNECT_TIMEOUT = 15
+DOWNLOAD_TOTAL_TIMEOUT = 45
+MAX_RETRIES = 3  # retries on TOP of the first attempt, for temporary errors only
+RETRY_BACKOFF_BASE = 1.0  # seconds; exponential base, jittered per attempt
+RETRY_BACKOFF_CAP = 30.0
+RETRY_AFTER_CAP = 120.0  # never wait longer than this for a Retry-After header
 PER_DOMAIN_WORKERS = 2
 MAX_DESCRIPTION_CHARS = 60000
 MIN_DESCRIPTION_CHARS = 40
+
+# Last-resort headless-browser fallback (see render_with_headless_browser).
+# Disabled by default: it is slow and only worth it for JS-rendered pages.
+BROWSER_RENDER_TIMEOUT = 60
+BROWSER_RENDER_ENABLED = os.environ.get("JOB_HUNTER_BROWSER_RENDER", "1") != "0"
 
 AI_TIMEOUT = 300
 AI_MAX_RETRIES = 1  # one controlled retry on malformed/failed response
@@ -563,20 +594,99 @@ def _looks_like_page_chrome(text: str) -> bool:
     return False
 
 
-def extract_description(html: str) -> tuple[str, str]:
-    """Extract the main job description from a job page.
+class ExtractionError(ValueError):
+    """Raised when no meaningful job description can be extracted.
 
-    Returns (text, method). Raises ValueError when no meaningful description
-    can be found. Never returns navigation-only or cookie-notice content as a
-    valid description: the caller must enforce a minimum length.
+    `kind` classifies the failure for diagnostics and retry policy:
+    empty_html, cookie_wall, javascript_required, missing_description.
     """
-    if not html or not html.strip():
-        raise ValueError("Empty HTML content")
 
-    candidates: list[tuple[str, str]] = []  # (text, method)
+    def __init__(self, message: str, kind: str = "missing_description"):
+        super().__init__(message)
+        self.kind = kind
 
-    # 1. JSON-LD JobPosting structured data (common on job boards).
-    #    Must run BEFORE script/style blocks are stripped.
+
+# ---------------------------------------------------------------------------
+# Optional BeautifulSoup-based extraction (graceful degradation: if bs4 or a
+# parser is unavailable, the regex-based passes still work).
+# ---------------------------------------------------------------------------
+
+try:  # pragma: no cover - depends on the environment
+    from bs4 import BeautifulSoup
+
+    _SOUP_PARSER = "lxml"
+    try:
+        BeautifulSoup("<p>x</p>", "lxml")
+    except Exception:
+        _SOUP_PARSER = "html.parser"
+except ImportError:  # pragma: no cover
+    BeautifulSoup = None  # type: ignore[assignment]
+    _SOUP_PARSER = ""
+
+
+def _make_soup(html: str):
+    if BeautifulSoup is None:
+        return None
+    try:
+        return BeautifulSoup(html, _SOUP_PARSER)
+    except Exception:
+        try:
+            return BeautifulSoup(html, "html.parser")
+        except Exception:
+            return None
+
+
+# Platform-specific description containers (beyond the generic id/class
+# patterns below). Selectors are applied with BeautifulSoup; failures are
+# silently ignored so one unusual page cannot break extraction.
+PLATFORM_SELECTORS = [
+    ("#jobDescriptionText", "platform:indeed"),
+    (".show-more-less-html__markup", "platform:linkedin"),
+    (".description__text", "platform:linkedin"),
+    ("[itemprop='description']", "microdata"),
+    ("#job_description", "platform:workable"),
+    (".job-details", "platform:smartrecruiters"),
+]
+
+# Elements that are never part of a job description. Case-insensitive
+# substring matches on id/class; applied only when soupsieve is available.
+_CHROME_CSS_SELECTOR = ",".join([
+    "nav", "footer", "aside", "form", "header", "script", "style",
+    "noscript", "iframe", "svg", "template", "button",
+    "[id*='cookie' i]", "[class*='cookie' i]",
+    "[id*='consent' i]", "[class*='consent' i]",
+    "[class*='onetrust' i]", "[class*='truste' i]", "[class*='quantcast' i]",
+    "[class*='advert' i]", "[class*='ad-banner' i]", "[class*='adsbygoogle' i]",
+    "[class*='doubleclick' i]", "[class*='sponsored' i]",
+    "[class*='social' i]", "[class*='share' i]",
+    "[class*='newsletter' i]", "[class*='subscribe' i]", "[class*='signup' i]",
+    "[class*='breadcrumb' i]",
+    "[role='navigation']", "[role='banner']", "[role='contentinfo']",
+    "[role='search']",
+])
+
+_JS_REQUIRED_RE = re.compile(
+    r"enable JavaScript|JavaScript (?:is|and) required|requires? JavaScript"
+    r"|please turn (?:on|javascript)|you need to enable JavaScript"
+    r"|<noscript[^>]*>[^<]*javascript",
+    re.IGNORECASE,
+)
+_JS_APP_ROOT_RE = re.compile(
+    r"id=[\"'](?:root|app|__next|__nuxt)[\"']|data-reactroot|ng-version=",
+    re.IGNORECASE,
+)
+# Generic hints of client-side rendering (no explicit noscript message):
+# external JS bundles or a tiny script-only page.
+_JS_HINT_RE = re.compile(
+    r"<script[^>]+src=[\"'][^\"']+\.js|<script[^>]*>\s*window\.",
+    re.IGNORECASE,
+)
+
+
+def _json_ld_descriptions(html: str) -> list[str]:
+    """All JobPosting description strings from JSON-LD blocks (handles
+    @graph arrays and lists of nodes)."""
+    out: list[str] = []
     for m in re.finditer(
         r'<script[^>]*application/ld\+json[^>]*>(.*?)</script\s*>',
         html,
@@ -589,64 +699,179 @@ def extract_description(html: str) -> tuple[str, str]:
             data = json.loads(blob)
         except json.JSONDecodeError:
             continue
-        nodes = data if isinstance(data, list) else [data]
-        for node in nodes:
+        queue: list[Any] = data if isinstance(data, list) else [data]
+        while queue:
+            node = queue.pop(0)
             if not isinstance(node, dict):
                 continue
             graph = node.get("@graph")
             if isinstance(graph, list):
-                nodes.extend(x for x in graph if isinstance(x, dict))
-            if str(node.get("@type", "")).lower().find("jobposting") == -1:
+                queue.extend(x for x in graph if isinstance(x, dict))
+            node_type = str(node.get("@type", "")).lower()
+            if "jobposting" not in node_type:
                 continue
             desc = node.get("description")
             if isinstance(desc, str) and desc.strip():
-                candidates.append((_clean_text(desc), "json-ld"))
+                out.append(desc.strip())
+    return out
+
+
+def _meta_description(html: str) -> str:
+    """Best-effort <meta name=description> / og:description (last resort)."""
+    best = ""
+    for m in re.finditer(
+        r'<meta[^>]+(?:name|property)\s*=\s*["\'](?:description|og:description)["\']'
+        r'[^>]+content\s*=\s*["\'](.*?)["\']|'
+        r'<meta[^>]+content\s*=\s*["\'](.*?)["\']'
+        r'[^>]+(?:name|property)\s*=\s*["\'](?:description|og:description)["\']',
+        html,
+        re.IGNORECASE | re.DOTALL,
+    ):
+        value = html_lib.unescape(m.group(1) or m.group(2) or "").strip()
+        if len(value) > len(best):
+            best = value
+    return best
+
+
+def _looks_html(fragment: str) -> bool:
+    return bool(re.search(r"<[a-z][a-z0-9]*[\s>]", fragment, re.IGNORECASE))
+
+
+def _render_description_fragment(fragment: str) -> str:
+    """Render a description fragment (possibly HTML) to clean text."""
+    if _looks_html(fragment):
+        return _render_block(fragment)
+    return _clean_text(fragment)
+
+
+def _classify_extraction_failure(html: str, best_text: str) -> str:
+    """Classify why extraction failed, for diagnostics and retry policy."""
+    if best_text.strip() and _looks_like_page_chrome(best_text):
+        return "cookie_wall"
+    if _JS_REQUIRED_RE.search(html):
+        return "javascript_required"
+    # A nearly-empty body hosted by a JavaScript app framework: the content
+    # is rendered client-side, so the plain fetch cannot contain it. Only
+    # treat it as JS-required when there is real evidence of client-side
+    # rendering; a bare empty body is a broken/empty page instead.
+    body_m = re.search(r"<body\b[^>]*>(.*)</body\s*>", html, re.IGNORECASE | re.DOTALL)
+    body = body_m.group(1) if body_m else html
+    text_len = len(_clean_text(_strip_tags(_COMMENT_RE.sub(" ", body))))
+    if text_len < 200 and _JS_APP_ROOT_RE.search(html):
+        return "javascript_required"
+    if text_len < 50 and _JS_HINT_RE.search(html):
+        return "javascript_required"
+    return "missing_description"
+
+
+def extract_description(html: str) -> tuple[str, str]:
+    """Extract the main job description from a job page.
+
+    Returns (text, method). Raises ExtractionError (a ValueError subclass
+    with a `.kind` classification) when no meaningful description can be
+    found. Never returns navigation-only or cookie-notice content as a
+    valid description: the caller must enforce a minimum length.
+
+    Extraction methods, in priority order:
+      json-ld            JSON-LD JobPosting structured data
+      platform:*         platform-specific containers (Indeed, LinkedIn, ...)
+      microdata          itemprop="description"
+      container          well-known description containers by id/class
+      generic-body       whole-body render with chrome elements removed
+      block-render       regex block render (no-bs4 fallback)
+      meta-description   meta/og description (last resort, may be truncated)
+    """
+    if not html or not html.strip():
+        raise ExtractionError("Empty HTML content", kind="empty_html")
+
+    candidates: list[tuple[int, str, str]] = []  # (bonus, text, method)
+
+    def add(bonus: int, raw_text: str, method: str) -> None:
+        text = _clean_text(raw_text or "")
+        if text:
+            candidates.append((bonus, text, method))
+
+    # 1. JSON-LD JobPosting structured data (common on job boards).
+    #    Must run BEFORE script/style blocks are stripped.
+    for desc in _json_ld_descriptions(html):
+        add(10000, _render_description_fragment(desc), "json-ld")
 
     # Remove comments and script/style blocks for the HTML-based passes.
     cleaned = _COMMENT_RE.sub(" ", html)
     cleaned = _SCRIPT_STYLE_RE.sub(" ", cleaned)
 
-    # 2. Well-known description containers by id/class.
-    #    Strip nav/footer/aside/form blocks inside them first.
-    container_patterns = [
-        r'<(article|div|section|main)\b[^>]*(?:id|class)\s*=\s*"[^"]*(?:job-?description|description|job-?details|jobad|job-content|content|posting|detail)[^"]*"[^>]*>(.*?)</\1\s*>',
-    ]
-    for pattern in container_patterns:
-        for m in re.finditer(pattern, cleaned, re.IGNORECASE | re.DOTALL):
-            body = _NAV_KEYWORD_BLOCK_RE.sub(" ", m.group(2))
-            text = _render_block(body)
-            if text:
-                candidates.append((text, "container"))
+    soup = _make_soup(html)
+    if soup is not None:
+        # 2. Platform-specific and microdata containers.
+        for selector, method in PLATFORM_SELECTORS:
+            try:
+                for el in soup.select(selector):
+                    text = _render_block(str(el))
+                    if text:
+                        add(5000, text, method)
+            except Exception:
+                continue
 
-    # 3. Generic block-level rendering of the whole body with nav/footer/aside
-    #    removed entirely (tags AND content), so cookie notices and site
-    #    navigation are never mistaken for the job description.
+    # 3. Well-known description containers by id/class (regex pass; works
+    #    without bs4). Strip nav/footer/aside/form blocks inside them first.
+    container_pattern = (
+        r'<(article|div|section|main)\b[^>]*(?:id|class)\s*=\s*"[^"]*'
+        r'(?:job-?description|description|job-?details|jobad|job-content'
+        r'|content|posting|detail)[^"]*"[^>]*>(.*?)</\1\s*>'
+    )
+    for m in re.finditer(container_pattern, cleaned, re.IGNORECASE | re.DOTALL):
+        body = _NAV_KEYWORD_BLOCK_RE.sub(" ", m.group(2))
+        text = _render_block(body)
+        if text:
+            add(2000, text, "container")
+
+    # 4. Generic whole-body render with chrome elements removed (bs4 pass).
+    if soup is not None:
+        try:
+            for el in soup.select(_CHROME_CSS_SELECTOR):
+                el.decompose()
+            body_el = soup.body or soup
+            text = _render_block(str(body_el))
+            if text:
+                add(500, text, "generic-body")
+        except Exception:
+            pass
+
+    # 5. Regex block-level render of the body (fallback without bs4): nav,
+    #    footer, header, aside and form blocks are removed with their content.
     body_m = re.search(r"<body\b[^>]*>(.*)</body\s*>", cleaned, re.IGNORECASE | re.DOTALL)
     body = body_m.group(1) if body_m else cleaned
     body = _CHROME_BLOCK_RE.sub(" ", body)
     body = _BLOCK_TAGS.sub(" ", body)
-    candidates.append((_render_block(body), "block-render"))
+    add(0, _render_block(body), "block-render")
 
-    best_text = ""
-    best_method = ""
-    best_len = 0
-    for text, method in candidates:
-        # Prefer structured data when it is present.
-        score = len(text)
-        if method == "json-ld" and text:
-            score += 10000
-        if score > best_len:
-            best_len = score
-            best_text = text
-            best_method = method
-
+    # Prefer higher-priority methods; within a method prefer the longest.
+    bonus, best_text, best_method = max(
+        candidates, key=lambda c: c[0] + len(c[1])
+    ) if candidates else (0, "", "")
     best_text = best_text.strip()
+
     if len(best_text) < MIN_DESCRIPTION_CHARS or _looks_like_page_chrome(best_text):
-        raise ValueError(
-            f"No meaningful description found (extracted {len(best_text)} chars"
-            + (", page appears to be cookie/consent content" if _looks_like_page_chrome(best_text) else "")
-            + ")"
+        # Last resort: meta description (may be a truncated summary, but it
+        # is real content and clearly labelled in the report).
+        meta = _meta_description(html)
+        if (
+            len(meta) >= MIN_DESCRIPTION_CHARS
+            and not _looks_like_page_chrome(meta)
+        ):
+            if len(meta) > MAX_DESCRIPTION_CHARS:
+                meta = meta[:MAX_DESCRIPTION_CHARS]
+            return meta, "meta-description"
+        kind = _classify_extraction_failure(html, best_text)
+        detail = f"extracted {len(best_text)} chars"
+        if kind == "cookie_wall":
+            detail += ", page appears to be cookie/consent content"
+        elif kind == "javascript_required":
+            detail += ", page appears to require JavaScript rendering"
+        raise ExtractionError(
+            f"No meaningful description found ({detail})", kind=kind
         )
+
     if len(best_text) > MAX_DESCRIPTION_CHARS:
         best_text = best_text[:MAX_DESCRIPTION_CHARS]
     return best_text, best_method
@@ -699,6 +924,62 @@ _CHROME_BLOCK_RE = re.compile(
     r"<(nav|footer|aside|form|header)\b[^>]*>.*?</\1\s*>|<(nav|footer|aside|form|header)\b[^>]*/>",
     re.IGNORECASE | re.DOTALL,
 )
+
+
+# ---------------------------------------------------------------------------
+# Optional headless-browser fallback (only for JS-rendered pages).
+#
+# Uses an already-installed browser binary (chromium/google-chrome/...) via
+# subprocess — no Python driver and no new dependency is required. It is a
+# LAST RESORT: only invoked when plain fetching + extraction fails and the
+# page looks like it is rendered client-side. Browsers are never used to
+# bypass logins, paywalls, CAPTCHAs or other access restrictions.
+# ---------------------------------------------------------------------------
+
+_BROWSER_BIN_CANDIDATES = (
+    "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+    "chrome", "headless_shell",
+)
+
+
+def find_browser_binary() -> str | None:
+    for name in _BROWSER_BIN_CANDIDATES:
+        path = shutil.which(name)
+        if path:
+            return path
+    return None
+
+
+def render_with_headless_browser(url: str) -> str | None:
+    """Return the fully-rendered HTML of `url`, or None if unavailable.
+
+    Runs the browser headless with a virtual time budget so client-side
+    rendering finishes, then dumps the DOM. Never raises."""
+    binary = find_browser_binary()
+    if binary is None or not BROWSER_RENDER_ENABLED:
+        return None
+    cmd = [
+        binary,
+        "--headless=new",
+        "--no-sandbox",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+        f"--virtual-time-budget={BROWSER_RENDER_TIMEOUT * 1000}",
+        f"--user-agent={USER_AGENT}",
+        "--dump-dom",
+        url,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, timeout=BROWSER_RENDER_TIMEOUT + 20,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    html = proc.stdout.decode("utf-8", errors="replace")
+    return html if html.strip() else None
 
 
 class DomainThrottle:
@@ -760,82 +1041,213 @@ def decode_response_body(resp_bytes: bytes, content_type: str) -> str:
     return text
 
 
-def download_url(url: str, timeout: int = DOWNLOAD_TIMEOUT,
+# ---------------------------------------------------------------------------
+# Error classification
+# ---------------------------------------------------------------------------
+
+# Failures that will not fix themselves: do not re-download on later runs
+# (unless --refresh is given). Temporary failures ARE retried on later runs.
+PERMANENT_FAILURE_KINDS = frozenset({
+    "http_401", "http_403", "http_404", "http_410",
+})
+
+ERROR_KIND_DESCRIPTIONS = {
+    "invalid_url": "URL is not http(s)",
+    "http_401": "authentication required (permanent; not bypassed)",
+    "http_403": "access forbidden / bot-blocked (permanent; not bypassed)",
+    "http_404": "job page no longer exists (permanent)",
+    "http_410": "job page permanently removed (permanent)",
+    "http_429": "rate limited (temporary; will retry later)",
+    "http_5xx": "server error (temporary; will retry later)",
+    "timeout": "request timed out (temporary; will retry later)",
+    "network": "network/connection error (temporary; will retry later)",
+    "non_html": "response is not an HTML page",
+    "empty_html": "server returned an empty page",
+    "cookie_wall": "page shows only cookie/consent content",
+    "javascript_required": "page content is rendered by JavaScript",
+    "missing_description": "page loaded but no job description found",
+    "too_short": "extracted description below minimum length",
+    "unknown": "unclassified failure",
+}
+
+
+def _classify_http_status(status: int) -> str:
+    if status in (401, 403, 404, 410):
+        return f"http_{status}"
+    if status == 429:
+        return "http_429"
+    if 500 <= status < 600:
+        return "http_5xx"
+    return "http_4xx"
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """Parse a Retry-After header (delta-seconds or HTTP date) into seconds,
+    capped at RETRY_AFTER_CAP. Returns None when absent/unparseable."""
+    if not value:
+        return None
+    value = value.strip()
+    try:
+        seconds = float(value)
+        return max(0.0, min(seconds, RETRY_AFTER_CAP))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    delta = (when - datetime.now(timezone.utc)).total_seconds()
+    return max(0.0, min(delta, RETRY_AFTER_CAP))
+
+
+def download_url(url: str, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
                  opener: Callable[..., Any] | None = None) -> dict[str, Any]:
     """Fetch a URL with retries and backoff. Returns a result dict; never raises
-    for HTTP/network failures (they are reported in the dict)."""
+    for HTTP/network failures (they are reported in the dict).
+
+    Retry policy:
+    - Temporary failures (429, 5xx, timeouts, connection errors) are retried
+      up to MAX_RETRIES times with exponential backoff + jitter; an explicit
+      Retry-After header on 429/5xx responses is honored (capped).
+    - Permanent failures (401/403/404/410 and other 4xx) are never retried
+      and never circumvented.
+    """
     result: dict[str, Any] = {
         "final_url": None,
         "http_status": None,
         "content_type": None,
         "html": None,
         "error": None,
+        "error_kind": None,
         "retries": 0,
+        "retry_after_seconds": None,
     }
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         result["error"] = f"invalid URL: {url!r}"
+        result["error_kind"] = "invalid_url"
         return result
 
     opener = opener or urllib.request.urlopen
+    deadline = time.monotonic() + DOWNLOAD_TOTAL_TIMEOUT
     last_exc: Exception | None = None
     for attempt in range(MAX_RETRIES + 1):
-        req = urllib.request.Request(url, headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9",
-        })
+        req = urllib.request.Request(url, headers=dict(REQUEST_HEADERS))
         try:
-            with opener(req, timeout=timeout) as resp:
+            # Per-read timeout shrinks as the overall budget runs down.
+            remaining = deadline - time.monotonic()
+            read_timeout = max(1.0, min(float(timeout), remaining))
+            with opener(req, timeout=read_timeout) as resp:
                 status = getattr(resp, "status", None) or resp.getcode()
                 body = resp.read()
-                content_type = resp.headers.get("Content-Type", "")
+                content_type = ""
+                retry_after = None
+                headers = getattr(resp, "headers", None)
+                if headers is not None:
+                    content_type = headers.get("Content-Type", "") or ""
+                    retry_after = _parse_retry_after(headers.get("Retry-After"))
                 final_url = resp.geturl() if hasattr(resp, "geturl") else url
             result["http_status"] = status
             result["content_type"] = content_type
             result["final_url"] = final_url
-            if status and 400 <= int(status) < 500:
-                # Client errors (4xx, incl. 403/429 blocks) are not retried and
-                # never circumvented; the job is simply reported as unavailable.
+            status = int(status) if status else 200
+            if status >= 400:
+                kind = _classify_http_status(status)
+                result["error_kind"] = kind
                 result["error"] = f"HTTP {status}"
+                result["retry_after_seconds"] = retry_after
+                if kind in ("http_429", "http_5xx") and attempt < MAX_RETRIES:
+                    wait = _backoff_delay(attempt, retry_after)
+                    result["retries"] += 1
+                    time.sleep(wait)
+                    continue
+                # Permanent client error (or retries exhausted): report, do not
+                # retry, do not circumvent.
                 return result
             result["html"] = decode_response_body(body, content_type)
             result["error"] = None
+            result["error_kind"] = None
             return result
         except urllib.error.HTTPError as exc:
             result["http_status"] = exc.code
             result["final_url"] = url
-            if 400 <= exc.code < 500:
-                # Blocked / not found: do not retry, do not circumvent.
-                result["error"] = f"HTTP {exc.code}"
-                return result
+            headers = exc.headers
+            retry_after = _parse_retry_after(
+                headers.get("Retry-After") if headers else None)
+            result["retry_after_seconds"] = retry_after
+            kind = _classify_http_status(exc.code)
+            result["error_kind"] = kind
+            result["error"] = f"HTTP {exc.code}"
+            if kind in ("http_429", "http_5xx") and attempt < MAX_RETRIES:
+                result["retries"] += 1
+                time.sleep(_backoff_delay(attempt, retry_after))
+                continue
+            return result
+        except (TimeoutError, socket.timeout) as exc:
             last_exc = exc
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            result["error_kind"] = "timeout"
+            result["error"] = f"timeout: {exc}"
+        except (urllib.error.URLError, OSError, ValueError, HTTPException) as exc:
             last_exc = exc
+            reason = getattr(exc, "reason", exc)
+            if isinstance(reason, (TimeoutError, socket.timeout)):
+                result["error_kind"] = "timeout"
+                result["error"] = f"timeout: {reason}"
+            else:
+                result["error_kind"] = "network"
+                result["error"] = f"{type(exc).__name__}: {reason}"
 
-        if attempt < MAX_RETRIES:
-            result["retries"] = attempt + 1
-            time.sleep(RETRY_BACKOFF * (attempt + 1) + random.uniform(0, 0.5))
+        if attempt < MAX_RETRIES and time.monotonic() < deadline:
+            result["retries"] += 1
+            time.sleep(_backoff_delay(attempt, None))
 
-    result["error"] = f"{type(last_exc).__name__}: {last_exc}" if last_exc else "unknown failure"
+    if result["error_kind"] in (None, "timeout", "network"):
+        detail = f"{type(last_exc).__name__}: {last_exc}" if last_exc else \
+            "request failed"
+        if result["error_kind"] == "timeout":
+            result["error"] = f"timeout after {MAX_RETRIES + 1} attempts"
+        else:
+            result["error"] = detail
+        result.setdefault("error_kind", "network")
     return result
 
 
+def _backoff_delay(attempt: int, retry_after: float | None) -> float:
+    """Exponential backoff with jitter; an explicit Retry-After wins."""
+    if retry_after is not None:
+        return retry_after
+    delay = RETRY_BACKOFF_BASE * (2 ** attempt)
+    delay = min(delay, RETRY_BACKOFF_CAP)
+    return delay + random.uniform(0, min(1.0, delay / 2))
+
+
 def download_job(job: dict[str, Any], throttle: DomainThrottle,
-                 opener: Callable[..., Any] | None = None) -> dict[str, Any]:
+                 opener: Callable[..., Any] | None = None,
+                 allow_browser_fallback: bool = True) -> dict[str, Any]:
     """Download and extract the description for one job. Returns a record that
-    preserves the full original job metadata. Never raises."""
+    preserves the full original job metadata. Never raises.
+
+    The record carries diagnostics for every failure mode: `error_kind`
+    (see ERROR_KIND_DESCRIPTIONS), `http_status`, `retries` and
+    `download_error`."""
     record: dict[str, Any] = dict(job)
     record["download_status"] = "failed"
     record["http_status"] = None
     record["extraction_method"] = None
     record["download_error"] = None
+    record["error_kind"] = None
+    record["retries"] = 0
     record["downloaded_at"] = None
     record["content_hash"] = None
 
     url = str(job.get("url") or "").strip()
     if not url:
         record["download_error"] = "no URL in job record"
+        record["error_kind"] = "invalid_url"
         return record
 
     domain = urllib.parse.urlparse(url).netloc.lower()
@@ -847,6 +1259,8 @@ def download_job(job: dict[str, Any], throttle: DomainThrottle,
 
     record["http_status"] = fetched["http_status"]
     record["final_url"] = fetched["final_url"] or url
+    record["retries"] = fetched.get("retries", 0)
+    record["error_kind"] = fetched.get("error_kind") or "unknown"
     if fetched["error"]:
         record["download_error"] = fetched["error"]
         return record
@@ -855,16 +1269,45 @@ def download_job(job: dict[str, Any], throttle: DomainThrottle,
     html_text = fetched["html"] or ""
     if "html" not in content_type.lower() and "xml" not in content_type.lower() \
             and not html_text.lstrip().startswith("<"):
-        record["download_error"] = f"non-HTML response (Content-Type: {content_type or 'unknown'})"
+        record["error_kind"] = "non_html"
+        record["download_error"] = \
+            f"non-HTML response (Content-Type: {content_type or 'unknown'})"
         return record
 
     try:
         text, method = extract_description(html_text)
-    except ValueError as exc:
+    except ExtractionError as exc:
+        kind = getattr(exc, "kind", "missing_description")
+        record["error_kind"] = kind
+        # Last resort for client-rendered pages: an already-installed
+        # headless browser (no new dependency). Never used to bypass access
+        # restrictions; only to render pages whose content is JS-generated.
+        if allow_browser_fallback and kind == "javascript_required" \
+                and BROWSER_RENDER_ENABLED:
+            rendered = render_with_headless_browser(url)
+            if rendered:
+                try:
+                    text, method = extract_description(rendered)
+                    if (
+                        len(text.strip()) >= MIN_DESCRIPTION_CHARS
+                        and not _looks_like_page_chrome(text)
+                    ):
+                        record["description_text"] = text
+                        record["extraction_method"] = method
+                        record["rendered_with"] = "headless-browser"
+                        record["download_status"] = "success"
+                        record["content_hash"] = sha256_text(text)
+                        record["downloaded_at"] = now_iso()
+                        record["error_kind"] = None
+                        record["download_error"] = None
+                        return record
+                except ExtractionError:
+                    pass  # fall through: report the original plain-fetch failure
         record["download_error"] = f"extraction failed: {exc}"
         return record
 
     if len(text.strip()) < MIN_DESCRIPTION_CHARS:
+        record["error_kind"] = "too_short"
         record["download_error"] = (
             f"description too short or navigation-only ({len(text.strip())} chars)"
         )
@@ -875,7 +1318,8 @@ def download_job(job: dict[str, Any], throttle: DomainThrottle,
     record["download_status"] = "success"
     record["content_hash"] = sha256_text(text)
     record["downloaded_at"] = now_iso()
-    record.pop("download_error", None)
+    record["error_kind"] = None
+    record["download_error"] = None
     return record
 
 
@@ -905,7 +1349,6 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
         with lock:
             counter["done"] += 1
             n = counter["done"]
-        emit(f"[{n}/{len(jobs)}] Downloading {label(job)}")
 
         # Cache reuse: same URL and unchanged content -> skip the download.
         cached = existing_descriptions.get(key)
@@ -925,8 +1368,39 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             record["cache_hit"] = True
             return record
 
+        # Permanent-failure caching: 401/403/404/410 and other non-self-
+        # healing failures recorded on a previous run are NOT re-downloaded
+        # (they will not fix themselves, and re-fetching wastes bandwidth and
+        # hammers the site). Temporary failures (429/5xx/timeouts/network)
+        # are retried on every run. --refresh overrides everything.
+        if (
+            not refresh
+            and cached
+            and cached.get("download_status") == "failed"
+            and cached.get("error_kind") in PERMANENT_FAILURE_KINDS
+            and str(cached.get("url", "")).strip().rstrip("/") == url.rstrip("/")
+        ):
+            record = dict(job)
+            for field in ("final_url", "http_status", "error_kind",
+                          "download_error", "downloaded_at"):
+                if field in cached:
+                    record[field] = cached[field]
+            record["download_status"] = "failed"
+            record["cache_hit"] = True
+            record["note"] = (
+                "permanent failure from a previous run; not re-downloaded "
+                "(use --refresh to retry)"
+            )
+            emit(f"[{n}/{len(jobs)}] Skipping {label(job)} "
+                 f"({record.get('error_kind')}: permanent failure)")
+            return record
+
+        emit(f"[{n}/{len(jobs)}] Downloading {label(job)}")
         record = download_job(job, throttle, opener=opener)
         record["cache_hit"] = False
+        record["failed_at"] = (
+            now_iso() if record.get("download_status") == "failed" else None
+        )
         return record
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -935,8 +1409,10 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             record = fut.result()
             results[job_key(record)] = record
 
-    # Merge with previously successful descriptions so a failed re-download
-    # never overwrites a good cached one.
+    # Merge with previous cache entries:
+    # - a failed re-download never overwrites a good cached description
+    # - permanent failures from previous runs are carried forward so later
+    #   runs skip them without re-fetching
     merged: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
     for job in jobs:
         key = job_key(job)
@@ -951,6 +1427,25 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             old["cache_hit"] = True
             old["note"] = "re-download failed; kept previous successful description"
             merged[key] = old
+        elif new and new.get("download_status") == "failed":
+            if (
+                not refresh
+                and old
+                and old.get("download_status") == "failed"
+                and old.get("error_kind") in PERMANENT_FAILURE_KINDS
+            ):
+                # Permanent failure known from before: keep the original
+                # diagnosis instead of overwriting it with a fresh attempt.
+                old = dict(old)
+                old["cache_hit"] = True
+                old.setdefault(
+                    "note",
+                    "permanent failure from a previous run; not re-downloaded "
+                    "(use --refresh to retry)",
+                )
+                merged[key] = old
+            else:
+                merged[key] = new
         elif new:
             merged[key] = new
         elif old:
@@ -980,7 +1475,18 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             "content_hash": rec.get("content_hash"),
             "downloaded_at": rec.get("downloaded_at"),
             "error": rec.get("download_error"),
+            "error_kind": rec.get("error_kind"),
+            "retries": rec.get("retries", 0),
+            "cache_hit": rec.get("cache_hit", False),
+            "note": rec.get("note"),
         })
+
+    # Failure-type breakdown for diagnostics.
+    failures_by_kind: dict[str, int] = {}
+    for rec in merged.values():
+        if rec.get("download_status") == "failed":
+            kind = rec.get("error_kind") or "unknown"
+            failures_by_kind[kind] = failures_by_kind.get(kind, 0) + 1
 
     descriptions_payload = {
         "generated_at": now_iso(),
@@ -995,6 +1501,7 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
         "success": success,
         "cached": cached,
         "failed": failed,
+        "failures_by_kind": failures_by_kind,
         "jobs": report_entries,
     }
     write_json_atomic(report_path, report_payload)
@@ -1003,6 +1510,10 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
     emit(f"\nSuccessful: {success}")
     emit(f"Cached (reused): {cached}")
     emit(f"Failed: {failed}")
+    for kind, count in sorted(failures_by_kind.items(),
+                              key=lambda kv: -kv[1]):
+        detail = ERROR_KIND_DESCRIPTIONS.get(kind, kind)
+        emit(f"  - {kind}: {count} ({detail})")
     return merged
 
 

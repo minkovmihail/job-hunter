@@ -150,13 +150,38 @@ python3 scripts/evaluate_job_locations.py \
 
 **Phase 1 — concurrent download.** Descriptions are downloaded with a
 `ThreadPoolExecutor` (default 8 workers). A per-domain throttle (max 2
-concurrent requests, 0.5 s minimum interval) keeps requests polite. HTTP 4xx
-responses (blocked/not-found pages) are reported, never retried or bypassed;
-5xx/timeouts are retried with backoff. Descriptions are extracted from
-JSON-LD `JobPosting` structured data when present, otherwise from
-well-known description containers, otherwise a generic block-level render of
-the page body with navigation/footer/cookie chrome removed. Pages that yield
-only cookie notices or navigation are rejected.
+concurrent requests, 0.5 s minimum interval) keeps requests polite, and
+requests carry browser-style headers. The download is robust: temporary
+errors (HTTP 429, 5xx, timeouts, network errors) are retried up to 3 times
+with exponential backoff, honoring `Retry-After` when the server sends it.
+Permanent failures (401/403/404/410) are reported and **never** retried or
+bypassed. Each job record carries a machine-readable `error_kind`
+(`http_403`, `http_429`, `timeout`, `network`, `cookie_wall`,
+`javascript_required`, `missing_description`, …) plus the HTTP status and
+retry count, so failures are diagnosable from
+`description_download_report.json`.
+
+Extraction is attempted in order of reliability:
+
+1. **JSON-LD `JobPosting`** structured data (including `@graph` lists)
+2. **Platform/microdata selectors** for known job boards (e.g. Greenhouse,
+   Lever, Ashby, Indeed `#jobDescriptionText`, schema.org microdata)
+3. **Well-known description containers** (`job-description`,
+   `posting-content`, …)
+4. **Generic body render** with navigation/footer/cookie/consent chrome
+   removed (requires `beautifulsoup4` + `lxml`; falls back to a regex-only
+   pass if not installed)
+5. **Meta description** as a last resort
+
+Pages that yield only cookie notices, navigation, or error screens are
+rejected, never treated as valid descriptions. When a page genuinely
+requires JavaScript (an app shell with a `<noscript>` notice or JS-only
+roots), the script optionally renders it once with an existing local
+Chromium/Chrome installation (`--headless=new --dump-dom`) before giving
+up. This is gated by the `JOB_HUNTER_BROWSER_RENDER` environment variable
+(`0` disables it) and only ever used for `javascript_required` pages —
+never to bypass access restrictions. If rendering is unavailable, the job
+is classified for manual review instead.
 
 **Phase 2 — sequential AI evaluation.** Each description is sent, one at a
 time and in order, to the model configured in `opencode.json` (the build
@@ -181,6 +206,10 @@ treated as compatible) and are retried on the next run.
   unchanged; `--refresh` forces re-download; `--skip-download` skips the
   download phase entirely. A failed re-download never destroys a previously
   successful description.
+- **Failed downloads** are remembered too: permanent failures (403/404/…)
+  are skipped on later runs instead of re-fetching the same dead link,
+  while temporary failures (429/5xx/timeouts/network) are retried
+  automatically on the next run. `--refresh` retries everything.
 - **Evaluations** are cached by job id + description content hash + config
   hash (of your location preferences) + prompt version. Changing
   `config/filters.json` locations/regions, updating a description, or bumping

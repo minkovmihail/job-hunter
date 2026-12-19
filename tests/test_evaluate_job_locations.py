@@ -244,6 +244,379 @@ class TestDescriptionExtraction(unittest.TestCase):
         self.assertIn("- Build things", text)
         self.assertIn("- Ship things", text)
 
+    def test_json_ld_graph_support(self):
+        html = ('<html><body><script type="application/ld+json">'
+                '{"@graph":[{"@type":"JobPosting","description":"This is a fully '
+                'remote role open to candidates anywhere in the world, with '
+                'flexible hours."}]}'
+                '</script></body></html>')
+        text, method = elj.extract_description(html)
+        self.assertEqual(method, "json-ld")
+        self.assertIn("open to candidates anywhere", text)
+
+    def test_platform_selector_indeed(self):
+        html = ('<html><body><div id="jobDescriptionText">'
+                '<p>We are looking for a senior engineer to join our platform '
+                'team and build reliable distributed systems for our customers '
+                'around the world, fully remote, apply today.</p>'
+                '</div></body></html>')
+        text, method = elj.extract_description(html)
+        self.assertEqual(method, "platform:indeed")
+        self.assertIn("senior engineer", text)
+
+    def test_microdata_selector(self):
+        html = ('<html><body><div itemscope itemtype="https://schema.org/JobPosting">'
+                '<div itemprop="description">Hiring a backend engineer for a fully '
+                'distributed team; you may work from anywhere within your country '
+                'of residence.</div></div></body></html>')
+        text, method = elj.extract_description(html)
+        self.assertEqual(method, "microdata")
+        self.assertIn("backend engineer", text)
+
+    def test_meta_description_last_resort(self):
+        html = ('<html><head><title>Job</title>'
+                '<meta name="description" content="Senior engineer role, fully '
+                'remote, apply now for this great opportunity.">'
+                '</head><body><div id="app"></div></body></html>')
+        text, method = elj.extract_description(html)
+        self.assertEqual(method, "meta-description")
+        self.assertIn("Senior engineer role", text)
+
+    def test_cookie_wall_kind(self):
+        html = ('<html><body><div id="cookie-consent">We use cookies. Please '
+                'accept our cookie policy to continue browsing this site.'
+                '</div></body></html>')
+        with self.assertRaises(elj.ExtractionError) as ctx:
+            elj.extract_description(html)
+        self.assertEqual(ctx.exception.kind, "cookie_wall")
+
+    def test_javascript_required_kind(self):
+        html = ('<html><head><title>App</title></head><body><div id="root">'
+                '</div><noscript>You need to enable JavaScript to run this '
+                'app.</noscript></body></html>')
+        with self.assertRaises(elj.ExtractionError) as ctx:
+            elj.extract_description(html)
+        self.assertEqual(ctx.exception.kind, "javascript_required")
+
+    def test_missing_description_kind(self):
+        html = ('<html><body><nav>Home Jobs About</nav>'
+                '<footer>Terms Privacy Careers</footer></body></html>')
+        with self.assertRaises(elj.ExtractionError) as ctx:
+            elj.extract_description(html)
+        self.assertEqual(ctx.exception.kind, "missing_description")
+
+    def test_extraction_error_is_value_error(self):
+        # Backward compatibility: callers catching ValueError still work.
+        self.assertTrue(issubclass(elj.ExtractionError, ValueError))
+
+
+class TestRetryAndClassification(unittest.TestCase):
+    """HTTP robustness: retry policy, Retry-After, error classification."""
+
+    def setUp(self):
+        self.throttle = elj.DomainThrottle(min_interval=0.0)
+        # Keep retries fast.
+        patcher = patch.object(elj.time, "sleep")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(elj.random, "uniform", lambda a, b: 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_http_error_subclasses(self):
+        # http.client.HTTPException must be imported for the in-test check.
+        import http.client
+        self.assertTrue(issubclass(http.client.IncompleteRead, elj.HTTPException))
+
+    def test_permanent_failure_kinds(self):
+        self.assertEqual(
+            elj.PERMANENT_FAILURE_KINDS,
+            frozenset({"http_401", "http_403", "http_404", "http_410"}),
+        )
+        for kind in ("http_429", "http_5xx", "timeout", "network"):
+            self.assertNotIn(kind, elj.PERMANENT_FAILURE_KINDS)
+
+    def test_classify_http_status(self):
+        self.assertEqual(elj._classify_http_status(401), "http_401")
+        self.assertEqual(elj._classify_http_status(403), "http_403")
+        self.assertEqual(elj._classify_http_status(404), "http_404")
+        self.assertEqual(elj._classify_http_status(410), "http_410")
+        self.assertEqual(elj._classify_http_status(429), "http_429")
+        self.assertEqual(elj._classify_http_status(500), "http_5xx")
+        self.assertEqual(elj._classify_http_status(503), "http_5xx")
+        self.assertEqual(elj._classify_http_status(418), "http_4xx")
+
+    def test_parse_retry_after_seconds_and_cap(self):
+        self.assertEqual(elj._parse_retry_after("120"), 120.0)
+        self.assertEqual(elj._parse_retry_after("9999"), elj.RETRY_AFTER_CAP)
+        self.assertIsNone(elj._parse_retry_after(None))
+        self.assertIsNone(elj._parse_retry_after("abc"))
+
+    def test_parse_retry_after_http_date(self):
+        from email.utils import format_datetime
+        from datetime import datetime, timedelta, timezone
+        when = datetime.now(timezone.utc) + timedelta(seconds=30)
+        value = elj._parse_retry_after(format_datetime(when))
+        self.assertIsNotNone(value)
+        self.assertGreater(value, 25)
+        self.assertLessEqual(value, 31)
+
+    def test_backoff_delay_exponential_and_retry_after_wins(self):
+        self.assertEqual(elj._backoff_delay(0, None), 1.0)  # jitter patched to 0
+        self.assertEqual(elj._backoff_delay(1, None), 2.0)
+        self.assertEqual(elj._backoff_delay(2, None), 4.0)
+        # Backoff is capped.
+        self.assertLessEqual(elj._backoff_delay(20, None), elj.RETRY_BACKOFF_CAP)
+        # Explicit Retry-After wins over the computed backoff.
+        self.assertEqual(elj._backoff_delay(0, 42.0), 42.0)
+
+    def test_429_retried_then_succeeds(self):
+        calls = []
+
+        def opener(request, timeout=None):
+            calls.append(request.full_url)
+            if len(calls) == 1:
+                raise urllib.error.HTTPError(
+                    request.full_url, 429, "Too Many Requests",
+                    {"Retry-After": "7"}, None)
+            return FakeResponse(SAMPLE_HTML.encode())
+
+        result = elj.download_url("https://example.com/job/1", opener=opener)
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["http_status"], 200)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["retries"], 1)
+        self.assertTrue(result["html"])
+
+    def test_429_exhausts_retries_as_temporary(self):
+        calls = []
+
+        def opener(request, timeout=None):
+            calls.append(request.full_url)
+            raise urllib.error.HTTPError(
+                request.full_url, 429, "Too Many Requests", {}, None)
+
+        result = elj.download_url("https://example.com/job/1", opener=opener)
+        self.assertEqual(result["error"], "HTTP 429")
+        self.assertEqual(result["error_kind"], "http_429")
+        self.assertEqual(result["retries"], elj.MAX_RETRIES)
+        self.assertEqual(len(calls), elj.MAX_RETRIES + 1)
+
+    def test_5xx_retried(self):
+        calls = []
+
+        def opener(request, timeout=None):
+            calls.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, 500, "ISE", {}, None)
+
+        result = elj.download_url("https://example.com/job/1", opener=opener)
+        self.assertEqual(result["error_kind"], "http_5xx")
+        self.assertEqual(result["retries"], elj.MAX_RETRIES)
+
+    def test_permanent_status_not_retried(self):
+        for status, kind in ((401, "http_401"), (403, "http_403"),
+                             (404, "http_404"), (410, "http_410")):
+            calls = []
+
+            def opener(request, timeout=None):
+                calls.append(request.full_url)
+                raise urllib.error.HTTPError(request.full_url, status, "No", {}, None)
+
+            result = elj.download_url("https://example.com/job/1", opener=opener)
+            self.assertEqual(result["error_kind"], kind)
+            self.assertEqual(result["retries"], 0)
+            self.assertEqual(len(calls), 1)
+
+    def test_timeout_retried_then_reported(self):
+        calls = []
+
+        def opener(request, timeout=None):
+            calls.append(request.full_url)
+            raise TimeoutError("timed out")
+
+        result = elj.download_url("https://example.com/job/1", opener=opener)
+        self.assertEqual(result["error_kind"], "timeout")
+        self.assertEqual(result["retries"], elj.MAX_RETRIES)
+        self.assertEqual(len(calls), elj.MAX_RETRIES + 1)
+
+    def test_network_error_retried_and_reported(self):
+        calls = []
+
+        def opener(request, timeout=None):
+            calls.append(request.full_url)
+            raise urllib.error.URLError("dns failure")
+
+        result = elj.download_url("https://example.com/job/1", opener=opener)
+        self.assertEqual(result["error_kind"], "network")
+        self.assertIn("URLError", result["error"])
+        self.assertEqual(result["retries"], elj.MAX_RETRIES)
+
+    def test_invalid_url_not_fetched(self):
+        calls = []
+
+        def opener(request, timeout=None):
+            calls.append(request.full_url)
+            return FakeResponse(SAMPLE_HTML.encode())
+
+        result = elj.download_url("not a url", opener=opener)
+        self.assertEqual(result["error_kind"], "invalid_url")
+        self.assertIn("invalid URL", result["error"])
+        self.assertEqual(calls, [])
+
+    def test_browser_style_headers_sent(self):
+        captured = {}
+
+        def opener(request, timeout=None):
+            captured.update(dict(request.headers))
+            return FakeResponse(SAMPLE_HTML.encode())
+
+        elj.download_url("https://example.com/job/1", opener=opener)
+        # urllib normalizes header capitalization (Accept-language).
+        headers_lower = {k.lower(): v for k, v in captured.items()}
+        self.assertTrue(headers_lower.get("user-agent", "").startswith("Mozilla/5.0"))
+        self.assertIn("accept-language", headers_lower)
+        self.assertEqual(headers_lower.get("accept-encoding"), "identity")
+
+
+class TestDownloadDiagnostics(unittest.TestCase):
+    """error_kind / retry diagnostics on the per-job record."""
+
+    def setUp(self):
+        self.throttle = elj.DomainThrottle(min_interval=0.0)
+        patcher = patch.object(elj.time, "sleep")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(elj.random, "uniform", lambda a, b: 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_http_403_error_kind(self):
+        opener = make_opener({
+            "https://example.com/job/1": urllib.error.HTTPError(
+                "https://example.com/job/1", 403, "Forbidden", {}, None)
+        })
+        record = elj.download_job(make_job(), self.throttle, opener=opener)
+        self.assertEqual(record["download_status"], "failed")
+        self.assertEqual(record["error_kind"], "http_403")
+        self.assertEqual(record["retries"], 0)
+
+    def test_http_404_error_kind(self):
+        opener = make_opener({
+            "https://example.com/job/1": urllib.error.HTTPError(
+                "https://example.com/job/1", 404, "Not Found", {}, None)
+        })
+        record = elj.download_job(make_job(), self.throttle, opener=opener)
+        self.assertEqual(record["error_kind"], "http_404")
+
+    def test_network_failure_error_kind(self):
+        opener = make_opener({
+            "https://example.com/job/1": urllib.error.URLError("dns failure")
+        })
+        record = elj.download_job(make_job(), self.throttle, opener=opener)
+        self.assertEqual(record["error_kind"], "network")
+        self.assertGreater(record["retries"], 0)
+
+    def test_timeout_error_kind(self):
+        opener = make_opener({
+            "https://example.com/job/1": TimeoutError("timed out")
+        })
+        record = elj.download_job(make_job(), self.throttle, opener=opener)
+        self.assertEqual(record["error_kind"], "timeout")
+
+    def test_javascript_required_error_kind(self):
+        html = (b'<html><head><title>App</title></head><body><div id="root">'
+                b'</div><noscript>You need to enable JavaScript to run this '
+                b'app.</noscript></body></html>')
+        opener = make_opener({"https://example.com/job/1": FakeResponse(html)})
+        record = elj.download_job(make_job(), self.throttle, opener=opener,
+                                  allow_browser_fallback=False)
+        self.assertEqual(record["download_status"], "failed")
+        self.assertEqual(record["error_kind"], "javascript_required")
+        self.assertIn("JavaScript", record["download_error"])
+
+    def test_missing_description_error_kind(self):
+        opener = make_opener({
+            "https://example.com/job/1": FakeResponse(
+                b"<html><body><nav>Home Jobs About</nav></body></html>")
+        })
+        record = elj.download_job(make_job(), self.throttle, opener=opener,
+                                  allow_browser_fallback=False)
+        self.assertEqual(record["download_status"], "failed")
+        self.assertEqual(record["error_kind"], "missing_description")
+
+    def test_empty_body_error_kind(self):
+        opener = make_opener({
+            "https://example.com/job/1": FakeResponse(b"<html><body></body></html>")
+        })
+        record = elj.download_job(make_job(), self.throttle, opener=opener,
+                                  allow_browser_fallback=False)
+        self.assertEqual(record["download_status"], "failed")
+        self.assertEqual(record["error_kind"], "missing_description")
+
+    def test_non_html_error_kind(self):
+        opener = make_opener({
+            "https://example.com/job/1": FakeResponse(
+                b"%PDF-1.4 fake", content_type="application/pdf")
+        })
+        record = elj.download_job(make_job(), self.throttle, opener=opener)
+        self.assertEqual(record["download_status"], "failed")
+        self.assertEqual(record["error_kind"], "non_html")
+
+    def test_invalid_url_error_kind(self):
+        record = elj.download_job(make_job(url="not a url"), self.throttle,
+                                  opener=make_opener({}))
+        self.assertEqual(record["error_kind"], "invalid_url")
+
+    def test_missing_url_error_kind(self):
+        record = elj.download_job(make_job(url=""), self.throttle,
+                                  opener=make_opener({}))
+        self.assertEqual(record["error_kind"], "invalid_url")
+
+    def test_success_clears_error_fields(self):
+        opener = make_opener({"https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode())})
+        record = elj.download_job(make_job(), self.throttle, opener=opener)
+        self.assertEqual(record["download_status"], "success")
+        self.assertIsNone(record["error_kind"])
+        self.assertIsNone(record["download_error"])
+        self.assertEqual(record["retries"], 0)
+
+    def test_browser_fallback_only_for_js_pages(self):
+        # A normal page must not invoke the browser at all.
+        calls = []
+        opener = make_opener({"https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode())})
+        with patch.object(elj, "render_with_headless_browser",
+                          side_effect=lambda url: calls.append(url) or "<html></html>"):
+            record = elj.download_job(make_job(), self.throttle, opener=opener)
+        self.assertEqual(calls, [])
+        self.assertEqual(record["download_status"], "success")
+
+    def test_browser_fallback_recovers_js_page(self):
+        js_html = (b'<html><head><title>App</title></head><body><div id="root">'
+                   b'</div><noscript>You need to enable JavaScript to run this '
+                   b'app.</noscript></body></html>')
+        rendered_html = SAMPLE_HTML.encode()
+
+        def fake_render(url):
+            return rendered_html.decode()
+
+        opener = make_opener({"https://example.com/job/1": FakeResponse(js_html)})
+        with patch.object(elj, "render_with_headless_browser", side_effect=fake_render):
+            record = elj.download_job(make_job(), self.throttle, opener=opener)
+        self.assertEqual(record["download_status"], "success")
+        self.assertEqual(record["rendered_with"], "headless-browser")
+        self.assertIn("reside in the United States", record["description_text"])
+
+    def test_browser_fallback_failure_keeps_original_diagnosis(self):
+        js_html = (b'<html><head><title>App</title></head><body><div id="root">'
+                   b'</div><noscript>You need to enable JavaScript to run this '
+                   b'app.</noscript></body></html>')
+        opener = make_opener({"https://example.com/job/1": FakeResponse(js_html)})
+        with patch.object(elj, "render_with_headless_browser", return_value=None):
+            record = elj.download_job(make_job(), self.throttle, opener=opener)
+        self.assertEqual(record["download_status"], "failed")
+        self.assertEqual(record["error_kind"], "javascript_required")
+        self.assertIn("JavaScript", record["download_error"])
+
 
 class TestDownloading(unittest.TestCase):
     def setUp(self):
@@ -386,6 +759,13 @@ class TestDownloading(unittest.TestCase):
 class TestCaching(unittest.TestCase):
     def setUp(self):
         self.throttle = elj.DomainThrottle(min_interval=0.0)
+        # Keep retry backoff fast (temporary failures retry up to MAX_RETRIES).
+        patcher = patch.object(elj.time, "sleep")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(elj.random, "uniform", lambda a, b: 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _run_phase(self, jobs, existing, tmp, refresh=False, opener=None):
         return elj.phase_download(
@@ -458,6 +838,102 @@ class TestCaching(unittest.TestCase):
         h1 = elj.sha256_text("description one")
         h2 = elj.sha256_text("description two")
         self.assertNotEqual(h1, h2)
+
+    def test_permanent_failure_skipped_on_next_run(self):
+        """403/404 failures recorded on a previous run are not re-fetched."""
+        job = make_job("1")
+        opener = make_opener({
+            "https://example.com/job/1": urllib.error.HTTPError(
+                "https://example.com/job/1", 403, "Forbidden", {}, None)
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self._run_phase([job], {}, tmp, opener=opener)
+            self.assertEqual(first["id:1"]["download_status"], "failed")
+            self.assertEqual(first["id:1"]["error_kind"], "http_403")
+
+            calls = []
+
+            def counting_opener(request, timeout=None):
+                calls.append(request.full_url)
+                return FakeResponse(SAMPLE_HTML.encode())
+
+            existing = {k: dict(v) for k, v in first.items()}
+            second = self._run_phase([job], existing, tmp, opener=counting_opener)
+
+        self.assertEqual(second["id:1"]["download_status"], "failed")
+        self.assertEqual(second["id:1"]["error_kind"], "http_403")
+        self.assertTrue(second["id:1"].get("cache_hit"))
+        self.assertIn("permanent failure", second["id:1"].get("note", ""))
+        self.assertEqual(calls, [])  # no HTTP request was made
+
+    def test_temporary_failure_retried_on_next_run(self):
+        """429/timeouts/network errors are retried on later runs."""
+        job = make_job("1")
+        opener = make_opener({
+            "https://example.com/job/1": urllib.error.URLError("network down")
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self._run_phase([job], {}, tmp, opener=opener)
+            self.assertEqual(first["id:1"]["error_kind"], "network")
+
+            calls = []
+
+            def counting_opener(request, timeout=None):
+                calls.append(request.full_url)
+                return FakeResponse(SAMPLE_HTML.encode())
+
+            existing = {k: dict(v) for k, v in first.items()}
+            second = self._run_phase([job], existing, tmp, opener=counting_opener)
+
+        self.assertEqual(second["id:1"]["download_status"], "success")
+        self.assertEqual(len(calls), 1)
+
+    def test_refresh_retries_permanent_failure(self):
+        job = make_job("1")
+        existing = {
+            "id:1": {**job, "download_status": "failed", "error_kind": "http_403",
+                     "url": job["url"]},
+        }
+        opener = make_opener({"https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode())})
+        with tempfile.TemporaryDirectory() as tmp:
+            merged = self._run_phase([job], existing, tmp, refresh=True,
+                                     opener=opener)
+        self.assertEqual(merged["id:1"]["download_status"], "success")
+
+    def test_permanent_failure_kept_when_refreshed_and_still_failing(self):
+        """Even after --refresh, a fresh permanent failure updates the record."""
+        job = make_job("1")
+        opener = make_opener({
+            "https://example.com/job/1": urllib.error.HTTPError(
+                "https://example.com/job/1", 404, "Not Found", {}, None)
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            merged = self._run_phase([job], {}, tmp, refresh=True, opener=opener)
+        self.assertEqual(merged["id:1"]["download_status"], "failed")
+        self.assertEqual(merged["id:1"]["error_kind"], "http_404")
+
+    def test_report_includes_failure_kinds(self):
+        jobs = [make_job("1"),
+                make_job("2", url="https://example.com/job/2")]
+        opener = make_opener({
+            "https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode()),
+            "https://example.com/job/2": urllib.error.HTTPError(
+                "https://example.com/job/2", 404, "Not Found", {}, None),
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "r.json"
+            elj.phase_download(jobs, workers=2, refresh=False,
+                               existing_descriptions={},
+                               output_path=Path(tmp) / "d.json",
+                               report_path=report,
+                               opener=opener, progress=lambda msg: None)
+            rep = json.loads(report.read_text())
+        self.assertEqual(rep["success"], 1)
+        self.assertEqual(rep["failed"], 1)
+        self.assertEqual(rep["failures_by_kind"], {"http_404": 1})
+        entry = next(j for j in rep["jobs"] if j["source_id"] == "2")
+        self.assertEqual(entry["error_kind"], "http_404")
+        self.assertEqual(entry["http_status"], 404)
 
     def test_repeated_runs_no_duplicates(self):
         jobs = [make_job("1"), make_job("2")]
