@@ -1,0 +1,1 @@
+"""jsgurujobs.com collector package."""
