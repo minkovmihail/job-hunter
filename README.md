@@ -1,6 +1,6 @@
 # Job Hunter — RemoteJobDaily Manual Update Pipeline
 
-A manually-executed pipeline to collect, normalize, search, filter, and export jobs from RemoteJobDaily.
+A manually-executed pipeline to collect, normalize, search, filter, and export jobs from RemoteJobDaily, then evaluate each matched job for location restrictions with an AI model.
 
 ## Requirements
 
@@ -100,6 +100,11 @@ Our implementation uses RemoteJobDaily's actual search-index algorithm:
 - **Text matching fallback**: Also checks title/company text directly
 
 This means our implementation may find slightly more matches than the website's search (which uses only shards), but all website matches are included.
+
+The shard-matching implementation is intentionally **locked**: it mirrors the
+site's search JS exactly (verified by the parity regression tests against a
+Node.js simulator of the site's algorithm). Changes to this behavior are not
+planned.
 
 ### Known Differences from Website
 
@@ -307,7 +312,7 @@ suitability — those remain stage-1/filter concerns.
 python3 -m unittest discover -s tests -v
 ```
 
-All 197 tests should pass. No test makes real external HTTP or AI requests —
+All 198 tests should pass. No test makes real external HTTP or AI requests —
 all network and model interactions are mocked.
 
 ## Troubleshooting
@@ -357,16 +362,35 @@ job-hunter/
 │           ├── search_snapshot.py        # Test indexed search against a snapshot
 │           ├── validate_search.py        # Search parity validation vs site JS
 │           └── site_search_sim.js        # Node.js parity oracle for the site's search JS
-├── src/remotejobdaily/
-│   ├── source.py               # Fetch and normalize
-│   ├── search_index.py         # Search-index implementation
-│   └── pipeline.py             # Storage and filtering
+├── src/
+│   ├── remotejobdaily/
+│   │   ├── source.py               # Fetch and normalize
+│   │   ├── search_index.py         # Search-index implementation
+│   │   └── pipeline.py             # Storage and filtering
+│   └── evalpipeline/               # Stage 2: location-restriction evaluator package
+│       ├── __init__.py             # Package docstring + module map
+│       ├── utils.py                # Shared helpers (JSON I/O, hashing, job keys)
+│       ├── config.py               # Location preferences + AI config (config/llm.json)
+│       ├── browser.py              # Optional headless-browser rendering fallback
+│       ├── extractor.py            # HTML → description text (JSON-LD, selectors, regex)
+│       ├── downloader.py           # Concurrent downloads, retries, caching, throttle
+│       ├── ai.py                   # AIClient, prompts, response validation
+│       ├── evaluate.py             # Sequential AI evaluation + evaluation cache
+│       └── export.py               # approved/rejected/review JSON export
 ├── config/
 │   ├── filters.json            # Filter configuration (+ location preferences for stage 2)
 │   └── llm.json                # Runtime LLM settings (endpoint, model, knobs) for stage 2
 ├── tests/
 │   ├── test_runners.py         # Collector runner / contract tests
-│   ├── test_evaluate_job_locations.py # Stage 2 tests (mocked HTTP + AI)
+│   ├── evalpipeline_support.py # Shared helpers for stage 2 tests (mocked HTTP + AI)
+│   ├── test_eval_utils.py      # Stage 2: utils tests
+│   ├── test_eval_config.py     # Stage 2: config/hash tests
+│   ├── test_eval_extractor.py  # Stage 2: description extraction tests
+│   ├── test_eval_downloader.py # Stage 2: download/retry/cache tests
+│   ├── test_eval_ai.py         # Stage 2: AI response validation tests
+│   ├── test_eval_evaluate.py   # Stage 2: sequential evaluation + scenarios
+│   ├── test_eval_export.py     # Stage 2: export tests
+│   ├── test_eval_cli.py        # Stage 2: CLI argument tests
 │   └── site_remotejobdaily/    # RemoteJobDaily collector tests
 │       ├── test_update_pipeline.py # Pipeline tests
 │       ├── test_pipeline.py        # Core pipeline tests
@@ -376,6 +400,7 @@ job-hunter/
 │   ├── raw/remotejobdaily/     # Raw snapshots and shards
 │   ├── processed/              # Exported JSON files
 │   └── jobs.sqlite3            # History database
+├── REFACTOR_NOTES.md           # Stage 2 refactor record (module map, smells, gates)
 └── README.md                   # This file
 ```
 
@@ -397,7 +422,7 @@ This implementation:
 ✅ Applies all configured filters deterministically  
 ✅ Exports JSON with atomic writes  
 ✅ Tracks job history with deduplication  
-✅ Downloads job descriptions concurrently and evaluates location restrictions with the configured AI model (stage 2)  
+✅ Downloads job descriptions concurrently and evaluates location restrictions with the configured AI model (stage 2, refactored into `src/evalpipeline/` package)  
 
 This implementation does NOT:
 

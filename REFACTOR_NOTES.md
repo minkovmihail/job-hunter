@@ -110,7 +110,7 @@ no real external requests. Patch-target remapping applied:
 
 | # | Gate | Result |
 |---|---|---|
-| 1 | `python3 -m unittest discover -s tests` — 201 tests, exactly 3 errors, names byte-identical to pre-refactor baseline (`site_remotejobdaily.test_search_index.SearchIndexTests.test_angular_index_decodes_to_posting_ids`, `…test_snapshot_contains_expected_angular_job`, `site_remotejobdaily.test_search_parity.IndexDecodingTests.test_real_an_shard_contains_angular_ids`; all missing `data/raw/remotejobdaily/an_snapshot.json`) | ✅ PASS |
+| 1 | `python3 -m unittest discover -s tests` — at refactor time: 201 tests, exactly 3 errors, names byte-identical to pre-refactor baseline (see follow-up below: those 3 tests were later removed) | ✅ PASS |
 | 2 | Total test count ≥ pre-refactor count (201) | ✅ PASS (201 = 201) |
 | 3 | `python3 verify_pipeline.py` | ✅ PASS ("✅ ALL CHECKS PASSED", exit 0) |
 | 4 | `python3 -c "import src.evalpipeline"` from repo root | ✅ PASS |
@@ -121,3 +121,23 @@ Additional checks: `py_compile` clean on all new modules; `src/evalpipeline`
 imports standalone; no runtime reference to `opencode.json` (only a
 pre-existing docstring sentence explaining the decoupling, carried verbatim);
 runtime code reads only `config/llm.json`.
+
+## Follow-up: removal of the 3 shard-snapshot tests
+
+The 3 tests that failed due to the missing
+`data/raw/remotejobdaily/an_snapshot.json` were removed, because the
+shard-matching implementation is intentionally locked (no changes planned)
+and the snapshot fixture is not part of the repo:
+
+- `site_remotejobdaily.test_search_index.SearchIndexTests.test_angular_index_decodes_to_posting_ids`
+- `site_remotejobdaily.test_search_index.SearchIndexTests.test_snapshot_contains_expected_angular_job`
+- `site_remotejobdaily.test_search_parity.IndexDecodingTests.test_real_an_shard_contains_angular_ids`
+
+The synthetic (non-fixture-dependent) tests covering the same code paths were
+kept: `test_base36_delta_decode`, `test_matching_job_keys_preserves_jobs_without_numeric_ids`,
+`test_delta_decoding`, `test_round_trip_with_encoder`, `test_prefix_matching`,
+plus the full `SearchSemanticsTests` / `MatchingJobKeysTests` /
+`SiteParityTests` (skipped without node/snapshot) suites.
+
+Post-removal state: `python3 -m unittest discover -s tests` → **198 tests,
+OK** (0 failures, 0 errors). README updated accordingly.

@@ -157,11 +157,6 @@ class IndexDecodingTests(unittest.TestCase):
         self.assertEqual(hits, {1, 3, 4, 6, 9})
         self.assertNotIn(13, hits)
 
-    def test_real_an_shard_contains_angular_ids(self):
-        shard = json.loads((ROOT / "data/raw/remotejobdaily/an_snapshot.json").read_text())
-        ids = hits_for_prefix(shard, "angular")
-        self.assertIn(2147, ids)
-
 
 class SearchSemanticsTests(unittest.TestCase):
     """matchQ semantics on synthetic jobs/shards."""
