@@ -24,7 +24,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 from remotejobdaily.search_index import (
@@ -40,7 +40,7 @@ from remotejobdaily.source import load_snapshot
 
 SHARD_DIR = ROOT / "data/raw/remotejobdaily/shards"
 SNAPSHOT = ROOT / "data/raw/remotejobdaily/jobs_snapshot.html"
-SIMULATOR = ROOT / "scripts/site_search_sim.js"
+SIMULATOR = ROOT / "scripts" / "collectors" / "remotejobdaily" / "site_search_sim.js"
 
 
 BASE36_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -284,7 +284,7 @@ class MatchingJobKeysTests(unittest.TestCase):
 class SiteParityTests(unittest.TestCase):
     """End-to-end parity: Python impl vs faithful reimplementation of the site JS.
 
-    The simulator (scripts/site_search_sim.js) mirrors the site's fold/terms/
+    The simulator (scripts/collectors/remotejobdaily/site_search_sim.js) mirrors the site's fold/terms/
     shardName/wordHits/matchQ exactly and runs against the SAME snapshot and
     local shards. Parity is verified at the posting-ID SET level, not just counts.
     """

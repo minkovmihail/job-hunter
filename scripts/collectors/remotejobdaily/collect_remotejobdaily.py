@@ -1,8 +1,12 @@
 from __future__ import annotations
+
 import argparse, json, sys
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import _collector_paths  # registers ROOT/src on sys.path
+from _collector_paths import ROOT
+
 from remotejobdaily.source import fetch_and_save, extract_dataset, normalize_job, write_json
 
 p = argparse.ArgumentParser(description="Collect and normalize RemoteJobDaily jobs")

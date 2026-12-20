@@ -10,8 +10,14 @@ A manually-executed pipeline to collect, normalize, search, filter, and export j
 ## Quick Start
 
 ```bash
-# Run the complete pipeline
+# Run all collectors (currently: remotejobdaily)
 python3 scripts/update_jobs.py
+
+# Run a single collector by name
+python3 scripts/update_jobs.py --collector remotejobdaily
+
+# List available collectors
+python3 scripts/update_jobs.py --list
 
 # Review your final job list
 cat data/processed/shortlist.json | python3 -m json.tool
@@ -19,7 +25,12 @@ cat data/processed/shortlist.json | python3 -m json.tool
 
 ## Pipeline Steps
 
-The pipeline executes 8 steps in order:
+`scripts/update_jobs.py` is a generic runner: it discovers collectors in
+`scripts/collectors/<name>/` and runs each one (or a single named collector
+via `--collector`). Each collector implements the module contract: a
+`collector.py` exposing `NAME` (str) and `run() -> int`.
+
+The remotejobdaily collector executes 8 steps in order:
 
 1. **Fetch** — Download latest jobs from RemoteJobDaily
 2. **Refresh shards** — Download search-index shards for keyword matching
@@ -263,8 +274,8 @@ suitability — those remain stage-1/filter concerns.
 python3 -m unittest discover -s tests -v
 ```
 
-All 139 tests should pass (71 stage-1 + 68 stage-2). No test makes real
-external HTTP or AI requests — all network and model interactions are mocked.
+All 197 tests should pass. No test makes real external HTTP or AI requests —
+all network and model interactions are mocked.
 
 ## Troubleshooting
 
@@ -301,9 +312,18 @@ Yes:
 ```
 job-hunter/
 ├── scripts/
-│   ├── update_jobs.py          # Stage 1 pipeline entry point
+│   ├── update_jobs.py          # Generic collector runner (stage 1 entry point)
 │   ├── evaluate_job_locations.py # Stage 2: description download + AI location check
-│   └── validate_search.py      # Search validation utility
+│   ├── _collector_paths.py     # Shared sys.path helper for collector scripts
+│   └── collectors/             # Per-site data collectors
+│       └── remotejobdaily/
+│           ├── collector.py             # Collector contract entry point (run() -> int)
+│           ├── collect_remotejobdaily.py # Collect and normalize jobs
+│           ├── fetch_index_shards.py     # Download search-index shards
+│           ├── filter_and_store.py       # Apply filters and store in SQLite
+│           ├── search_snapshot.py        # Test indexed search against a snapshot
+│           ├── validate_search.py        # Search parity validation vs site JS
+│           └── site_search_sim.js        # Node.js parity oracle for the site's search JS
 ├── src/remotejobdaily/
 │   ├── source.py               # Fetch and normalize
 │   ├── search_index.py         # Search-index implementation
@@ -311,16 +331,28 @@ job-hunter/
 ├── config/
 │   └── filters.json            # Filter configuration (+ location preferences for stage 2)
 ├── tests/
-│   ├── test_update_pipeline.py # Pipeline tests
-│   ├── test_pipeline.py        # Core pipeline tests
-│   ├── test_search_index.py    # Search-index tests
-│   └── test_evaluate_job_locations.py # Stage 2 tests (mocked HTTP + AI)
+│   ├── test_runners.py         # Collector runner / contract tests
+│   ├── test_evaluate_job_locations.py # Stage 2 tests (mocked HTTP + AI)
+│   └── site_remotejobdaily/    # RemoteJobDaily collector tests
+│       ├── test_update_pipeline.py # Pipeline tests
+│       ├── test_pipeline.py        # Core pipeline tests
+│       ├── test_search_index.py    # Search-index tests
+│       └── test_search_parity.py   # Site search-parity regression tests
 ├── data/
 │   ├── raw/remotejobdaily/     # Raw snapshots and shards
 │   ├── processed/              # Exported JSON files
 │   └── jobs.sqlite3            # History database
 └── README.md                   # This file
 ```
+
+### Adding a New Collector
+
+Create `scripts/collectors/<name>/collector.py` exposing:
+
+- `NAME`: a string equal to the folder name
+- `run() -> int`: the collection pipeline, returning an exit code
+
+The runner picks it up automatically (`python3 scripts/update_jobs.py --list`).
 
 ## Scope
 

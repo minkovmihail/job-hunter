@@ -3,7 +3,7 @@
 Validate search-index matching against the original RemoteJobDaily website.
 
 Set-level parity check: runs the faithful reimplementation of the site's search
-JS (scripts/site_search_sim.js, extracted from the live site and verified
+JS (site_search_sim.js, extracted from the live site and verified
 byte-identical to the JS embedded in the local snapshot) against the SAME
 snapshot and shards used by the Python implementation, then compares the
 matched posting-ID SETS (and the titles of jobs without a numeric ID) for every
@@ -19,11 +19,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import _collector_paths  # registers ROOT/src on sys.path
+from _collector_paths import ROOT
 
 from remotejobdaily.source import load_snapshot
 from remotejobdaily.search_index import search_jobs
+
+SIMULATOR = Path(__file__).resolve().parent / "site_search_sim.js"
 
 # Queries cover the required behaviours plus edge cases:
 #   plain keywords, multi-word AND, stop-word-only, accent folding,
@@ -38,7 +41,7 @@ TEST_QUERIES = [
 
 def run_site_simulator(snapshot: Path, shards_dir: Path, queries: list[str]) -> list[dict]:
     """Run the Node.js site-JS simulator and return its per-query results."""
-    cmd = ["node", str(ROOT / "scripts" / "site_search_sim.js"),
+    cmd = ["node", str(SIMULATOR),
            str(snapshot), str(shards_dir), *queries]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:

@@ -1,8 +1,9 @@
 from __future__ import annotations
 import argparse, json, sys
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import _collector_paths  # registers ROOT/src on sys.path
+from _collector_paths import ROOT
 from remotejobdaily.source import load_snapshot
 from remotejobdaily.search_index import search_jobs
 p = argparse.ArgumentParser(description="Test RemoteJobDaily's indexed search against a snapshot")

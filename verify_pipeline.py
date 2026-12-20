@@ -37,8 +37,14 @@ def main():
     
     # Check scripts
     print("Scripts:")
-    checks.append(check_file(ROOT / "scripts/update_jobs.py", "Main pipeline script"))
-    checks.append(check_file(ROOT / "scripts/validate_search.py", "Search validation"))
+    checks.append(check_file(ROOT / "scripts/update_jobs.py", "Collector runner"))
+    checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/collector.py", "RemoteJobDaily collector"))
+    checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/collect_remotejobdaily.py", "RemoteJobDaily collect script"))
+    checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/fetch_index_shards.py", "Shard fetch script"))
+    checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/filter_and_store.py", "Filter and store script"))
+    checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/search_snapshot.py", "Snapshot search script"))
+    checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/validate_search.py", "Search validation"))
+    checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/site_search_sim.js", "Site-JS parity simulator"))
     
     # Check configuration
     print("\nConfiguration:")
@@ -52,9 +58,9 @@ def main():
     
     # Check tests
     print("\nTests:")
-    checks.append(check_file(ROOT / "tests/test_update_pipeline.py", "Pipeline tests"))
-    checks.append(check_file(ROOT / "tests/test_search_index.py", "Search index tests"))
-    checks.append(check_file(ROOT / "tests/test_pipeline.py", "Pipeline tests"))
+    checks.append(check_file(ROOT / "tests/site_remotejobdaily/test_update_pipeline.py", "Pipeline tests"))
+    checks.append(check_file(ROOT / "tests/site_remotejobdaily/test_search_index.py", "Search index tests"))
+    checks.append(check_file(ROOT / "tests/site_remotejobdaily/test_pipeline.py", "Pipeline tests"))
     
     # Check data files
     print("\nData Files:")
@@ -72,8 +78,6 @@ def main():
     # Check documentation
     print("\nDocumentation:")
     checks.append(check_file(ROOT / "README.md", "README"))
-    checks.append(check_file(ROOT / "QUICK_REFERENCE.md", "Quick reference"))
-    checks.append(check_file(ROOT / "IMPLEMENTATION_SUMMARY.md", "Implementation summary"))
     
     print()
     print("=" * 70)
@@ -85,7 +89,7 @@ def main():
         print("The complete manual job-update pipeline is working correctly!")
         print()
         print("To update jobs, run:")
-        print("  python scripts/update_jobs.py")
+        print("  python3 scripts/update_jobs.py")
         print()
         return 0
     else:

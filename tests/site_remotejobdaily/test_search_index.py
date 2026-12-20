@@ -2,7 +2,7 @@ import json
 import unittest
 from pathlib import Path
 import sys
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from remotejobdaily.search_index import decode_delta_base36, hits_for_prefix, matching_job_keys
 from remotejobdaily.source import extract_dataset

@@ -1,7 +1,7 @@
 import json, tempfile, unittest, sys
 from datetime import datetime, timezone
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[1]; sys.path.insert(0,str(ROOT/'src'))
+ROOT=Path(__file__).resolve().parents[2]; sys.path.insert(0,str(ROOT/'src'))
 from remotejobdaily.pipeline import evaluate,ingest,export_shortlist
 class PipelineTests(unittest.TestCase):
  def setUp(self):
