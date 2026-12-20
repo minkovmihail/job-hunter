@@ -195,20 +195,53 @@ never to bypass access restrictions. If rendering is unavailable, the job
 is classified for manual review instead.
 
 **Phase 2 — sequential AI evaluation.** Each description is sent, one at a
-time and in order, to the model configured in `opencode.json` (the build
-agent's model, resolved via its provider's `baseURL` — an OpenAI-compatible
-`/chat/completions` endpoint). The model receives the job title, company,
-location metadata, your configured location preferences, and the full
-description, and must return structured JSON: decision
+time and in order, to the model configured in `config/llm.json` (an
+OpenAI-compatible `/chat/completions` endpoint). The model receives the job
+title, company, location metadata, your configured location preferences, and
+the full description, and must return structured JSON: decision
 (`compatible` / `incompatible` / `uncertain`), restriction types, and exact
 quotes as evidence. Every quote is verified against the description text;
 unverifiable quotes are discarded. A restriction flag contradicted by a
 `compatible` decision is downgraded to `uncertain`. When in doubt the model
 must prefer `uncertain` over rejecting.
 
-The AI call uses only the endpoint and model declared in `opencode.json`;
-nothing is hardcoded or invented. AI failures are recorded as errors (never
-treated as compatible) and are retried on the next run.
+The AI endpoint, model, and runtime settings are read **only** from
+`config/llm.json` (see [LLM configuration](#llm-configuration)); nothing is
+hardcoded or invented, and `opencode.json` is never consulted at runtime. AI
+failures are recorded as errors (never treated as compatible) and are retried
+on the next run.
+
+### LLM Configuration
+
+Runtime LLM settings live in `config/llm.json` and are fully decoupled from
+development/agent settings in `opencode.json`:
+
+```json
+{
+  "provider": "janas",
+  "model": "qwen4-35b-a3b-gq4km",
+  "base_url": "http://127.0.0.1:8080/v1",
+  "api_key_env": null,
+  "max_tokens": 2048,
+  "temperature": 0.0,
+  "timeout_seconds": 300,
+  "max_retries": 1
+}
+```
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `provider` | yes | Provider name (informational; included in the model reference) |
+| `model` | yes | Model ID sent to the endpoint |
+| `base_url` | yes | OpenAI-compatible endpoint (appends `/chat/completions`) |
+| `api_key_env` | no | Name of the environment variable holding the API key (never the key itself); `null` for endpoints without auth |
+| `max_tokens` | no | Max tokens per response (default 2048) |
+| `temperature` | no | Sampling temperature (default 0.0) |
+| `timeout_seconds` | no | Per-request timeout (default 300) |
+| `max_retries` | no | Controlled retries on malformed/failed response (default 1) |
+
+The file must exist and be valid; if it is missing or incomplete the script
+fails fast with a clear message instead of falling back to anything.
 
 ### Caching
 
@@ -329,7 +362,8 @@ job-hunter/
 │   ├── search_index.py         # Search-index implementation
 │   └── pipeline.py             # Storage and filtering
 ├── config/
-│   └── filters.json            # Filter configuration (+ location preferences for stage 2)
+│   ├── filters.json            # Filter configuration (+ location preferences for stage 2)
+│   └── llm.json                # Runtime LLM settings (endpoint, model, knobs) for stage 2
 ├── tests/
 │   ├── test_runners.py         # Collector runner / contract tests
 │   ├── test_evaluate_job_locations.py # Stage 2 tests (mocked HTTP + AI)

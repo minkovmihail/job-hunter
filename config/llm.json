@@ -1,0 +1,11 @@
+{
+  "_comment": "Runtime LLM settings for stage 2 (scripts/evaluate_job_locations.py). Decoupled from opencode.json, which holds only development/agent settings. The endpoint must be OpenAI-compatible (/chat/completions).",
+  "provider": "janas",
+  "model": "qwen4-35b-a3b-gq4km",
+  "base_url": "http://127.0.0.1:8080/v1",
+  "api_key_env": null,
+  "max_tokens": 2048,
+  "temperature": 0.0,
+  "timeout_seconds": 300,
+  "max_retries": 1
+}

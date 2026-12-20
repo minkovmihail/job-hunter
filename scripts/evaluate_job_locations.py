@@ -4,7 +4,7 @@ Second-stage location evaluator: independent from the update_jobs.py pipeline.
 
 Reads the existing shortlist, downloads the detailed job descriptions
 concurrently (ThreadPoolExecutor), saves them, and then evaluates each
-description sequentially with the AI model configured in opencode.json.
+description sequentially with the AI model configured in config/llm.json.
 
 The AI's ONLY job is to identify location / residency / employment-country /
 work-authorization restrictions in the detailed description that conflict
@@ -96,9 +96,11 @@ MIN_DESCRIPTION_CHARS = 40
 BROWSER_RENDER_TIMEOUT = 60
 BROWSER_RENDER_ENABLED = os.environ.get("JOB_HUNTER_BROWSER_RENDER", "1") != "0"
 
+# AI runtime defaults, used only when config/llm.json does not override them.
 AI_TIMEOUT = 300
 AI_MAX_RETRIES = 1  # one controlled retry on malformed/failed response
 AI_MAX_TOKENS = 2048
+AI_TEMPERATURE = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +182,7 @@ def preferences_explanation(prefs: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# AI client (OpenAI-compatible endpoint from opencode.json)
+# AI client (OpenAI-compatible endpoint from config/llm.json)
 # ---------------------------------------------------------------------------
 
 class AIConfigError(Exception):
@@ -188,53 +190,80 @@ class AIConfigError(Exception):
 
 
 def resolve_ai_config(root: Path) -> dict[str, Any]:
-    """Resolve the AI model/endpoint from the project's opencode.json.
+    """Resolve the AI model/endpoint from config/llm.json.
 
-    No API key is invented or hardcoded: keys are only picked up from an
-    environment variable for the selected provider if one exists.
+    Runtime settings are decoupled from development settings (opencode.json):
+    the evaluator reads ONLY config/llm.json. No API key is invented or
+    hardcoded: when the endpoint requires one, the config names the
+    environment variable that holds it (``api_key_env``).
     """
-    cfg_path = root / "opencode.json"
+    cfg_path = root / "config" / "llm.json"
     cfg = load_json(cfg_path)
     if not isinstance(cfg, dict):
-        raise AIConfigError(f"Could not read AI configuration from {cfg_path}")
-
-    providers = cfg.get("providers") or {}
-    agents = cfg.get("agents") or cfg.get("agent") or {}
-    build_agent = agents.get("build") or {}
-    model_ref = build_agent.get("model")
-    if not model_ref or "/" not in model_ref:
         raise AIConfigError(
-            "No build-agent model configured in opencode.json (agents.build.model)"
+            f"Could not read LLM configuration from {cfg_path}; "
+            "create it with provider, model and base_url (see config/llm.json)"
         )
-    provider_id, model_id = model_ref.split("/", 1)
 
-    provider = providers.get(provider_id)
-    if not isinstance(provider, dict):
-        raise AIConfigError(f"Provider '{provider_id}' not found in opencode.json")
+    provider = str(cfg.get("provider") or "").strip()
+    if not provider:
+        raise AIConfigError(f"'provider' is missing in {cfg_path}")
 
-    settings = provider.get("settings") or {}
-    base_url = str(settings.get("baseURL") or settings.get("base_url") or "").rstrip("/")
+    model = str(cfg.get("model") or "").strip()
+    if not model:
+        raise AIConfigError(f"'model' is missing in {cfg_path}")
+
+    base_url = str(cfg.get("base_url") or cfg.get("baseURL") or "").strip().rstrip("/")
     if not base_url:
         raise AIConfigError(
-            f"Provider '{provider_id}' has no baseURL configured; the script only "
-            "supports OpenAI-compatible endpoints declared in opencode.json"
+            f"'base_url' is missing in {cfg_path}; the script only supports "
+            "OpenAI-compatible endpoints"
         )
     if not base_url.startswith(("http://", "https://")):
-        raise AIConfigError(f"Provider '{provider_id}' baseURL is not an http(s) URL")
+        raise AIConfigError(f"'base_url' in {cfg_path} is not an http(s) URL")
 
-    api_key_env = settings.get("apiKey") or settings.get("api_key")
-    api_key = None
-    if isinstance(api_key_env, str) and api_key_env.startswith("{env:"):
-        api_key = os.environ.get(api_key_env[5:-1])
-    elif isinstance(api_key_env, str) and api_key_env:
-        api_key = api_key_env  # literal key declared in config (rare)
+    api_key_env = cfg.get("api_key_env") or cfg.get("apiKey")
+    if api_key_env is not None and not isinstance(api_key_env, str):
+        raise AIConfigError(
+            f"'api_key_env' in {cfg_path} must be a string or null"
+        )
+    api_key = os.environ.get(api_key_env) if api_key_env else None
+
+    def _int_setting(name: str, default: int) -> int:
+        value = cfg.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise AIConfigError(f"'{name}' in {cfg_path} must be an integer")
+        return value
+
+    def _float_setting(name: str, default: float) -> float:
+        value = cfg.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise AIConfigError(f"'{name}' in {cfg_path} must be a number")
+        return float(value)
+
+    max_tokens = _int_setting("max_tokens", AI_MAX_TOKENS)
+    if max_tokens <= 0:
+        raise AIConfigError(f"'max_tokens' in {cfg_path} must be positive")
+    temperature = _float_setting("temperature", AI_TEMPERATURE)
+    if not (0.0 <= temperature <= 2.0):
+        raise AIConfigError(f"'temperature' in {cfg_path} must be between 0 and 2")
+    timeout_seconds = _float_setting("timeout_seconds", AI_TIMEOUT)
+    if timeout_seconds <= 0:
+        raise AIConfigError(f"'timeout_seconds' in {cfg_path} must be positive")
+    max_retries = _int_setting("max_retries", AI_MAX_RETRIES)
+    if max_retries < 0:
+        raise AIConfigError(f"'max_retries' in {cfg_path} must be >= 0")
 
     return {
-        "provider": provider_id,
-        "model": model_id,
+        "provider": provider,
+        "model": model,
         "base_url": base_url,
         "api_key": api_key,
-        "model_ref": model_ref,
+        "model_ref": f"{provider}/{model}",
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "timeout_seconds": timeout_seconds,
+        "max_retries": max_retries,
     }
 
 
@@ -360,21 +389,27 @@ class AIError(Exception):
 class AIClient:
     """Minimal OpenAI-compatible chat client using stdlib urllib.
 
-    Endpoint and model come exclusively from opencode.json (see resolve_ai_config).
+    Endpoint, model and runtime settings come exclusively from config/llm.json
+    (see resolve_ai_config).
     """
 
     def __init__(self, config: dict[str, Any]):
         self.config = config
 
-    def chat(self, system: str, user: str, max_tokens: int = AI_MAX_TOKENS) -> str:
+    def max_retries(self) -> int:
+        return self.config.get("max_retries", AI_MAX_RETRIES)
+
+    def chat(self, system: str, user: str, max_tokens: int | None = None) -> str:
         payload = {
             "model": self.config["model"],
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-            "max_tokens": max_tokens,
-            "temperature": 0.0,
+            "max_tokens": max_tokens
+            if max_tokens is not None
+            else self.config.get("max_tokens", AI_MAX_TOKENS),
+            "temperature": self.config.get("temperature", AI_TEMPERATURE),
         }
         req = urllib.request.Request(
             self.config["base_url"].rstrip("/") + "/chat/completions",
@@ -385,7 +420,9 @@ class AIClient:
         if self.config.get("api_key"):
             req.add_header("Authorization", f"Bearer {self.config['api_key']}")
         try:
-            with urllib.request.urlopen(req, timeout=AI_TIMEOUT) as resp:
+            with urllib.request.urlopen(
+                req, timeout=self.config.get("timeout_seconds", AI_TIMEOUT)
+            ) as resp:
                 body = json.loads(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as exc:
             detail = ""
@@ -1544,11 +1581,12 @@ def evaluation_cache_valid(rec: dict[str, Any], content_hash: str,
 
 def evaluate_one(client: AIClient, job: dict[str, Any], description: str,
                  prefs: dict[str, Any]) -> dict[str, Any]:
-    """One AI evaluation with a single controlled retry. Raises AIError when
-    the model output cannot be used."""
+    """One AI evaluation with a controlled retry (count from config/llm.json).
+    Raises AIError when the model output cannot be used."""
     user_prompt = build_user_prompt(job, prefs, description)
+    max_retries = client.max_retries() if hasattr(client, "max_retries") else AI_MAX_RETRIES
     last_error: Exception | None = None
-    for attempt in range(AI_MAX_RETRIES + 1):
+    for attempt in range(max_retries + 1):
         try:
             raw = client.chat(SYSTEM_PROMPT, user_prompt)
         except AIError as exc:
@@ -1615,7 +1653,6 @@ def phase_evaluate(jobs: list[dict[str, Any]],
         emit(f"Model: {client.config['model_ref']} | prompt version: {PROMPT_VERSION}\n")
     else:
         emit(f"Prompt version: {PROMPT_VERSION}\n")
-
     total_eval = len(evaluable)
     pending = []
     for idx, (job, desc) in enumerate(evaluable, start=1):

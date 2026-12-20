@@ -24,6 +24,7 @@ Covers:
 """
 import io
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -1339,7 +1340,7 @@ class TestExports(unittest.TestCase):
 
 
 class TestAIConfigResolution(unittest.TestCase):
-    def test_reads_opencode_json(self):
+    def test_reads_llm_json(self):
         cfg = elj.resolve_ai_config(ROOT)
         self.assertEqual(cfg["model_ref"], "janas/qwen4-35b-a3b-gq4km")
         self.assertTrue(cfg["base_url"].startswith("http"))
@@ -1353,6 +1354,57 @@ class TestAIConfigResolution(unittest.TestCase):
         cfg = elj.resolve_ai_config(ROOT)
         # The local endpoint needs no key; nothing should be invented.
         self.assertIsNone(cfg["api_key"])
+
+    def test_api_key_from_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "config"
+            cfg_dir.mkdir()
+            (cfg_dir / "llm.json").write_text(json.dumps({
+                "provider": "test",
+                "model": "some-model",
+                "base_url": "http://127.0.0.1:9/v1",
+                "api_key_env": "JOB_HUNTER_TEST_KEY",
+            }))
+            with patch.dict(os.environ, {"JOB_HUNTER_TEST_KEY": "secret"}):
+                cfg = elj.resolve_ai_config(Path(tmp))
+            self.assertEqual(cfg["api_key"], "secret")
+
+    def test_missing_required_field_raises(self):
+        for payload in (
+            {"model": "m", "base_url": "http://x/v1"},  # no provider
+            {"provider": "p", "base_url": "http://x/v1"},  # no model
+            {"provider": "p", "model": "m"},  # no base_url
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg_dir = Path(tmp) / "config"
+                cfg_dir.mkdir()
+                (cfg_dir / "llm.json").write_text(json.dumps(payload))
+                with self.assertRaises(elj.AIConfigError):
+                    elj.resolve_ai_config(Path(tmp))
+
+    def test_invalid_numeric_setting_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "config"
+            cfg_dir.mkdir()
+            (cfg_dir / "llm.json").write_text(json.dumps({
+                "provider": "p", "model": "m",
+                "base_url": "http://x/v1", "max_tokens": "many",
+            }))
+            with self.assertRaises(elj.AIConfigError):
+                elj.resolve_ai_config(Path(tmp))
+
+    def test_runtime_settings_default_when_absent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "config"
+            cfg_dir.mkdir()
+            (cfg_dir / "llm.json").write_text(json.dumps({
+                "provider": "p", "model": "m", "base_url": "http://x/v1",
+            }))
+            cfg = elj.resolve_ai_config(Path(tmp))
+            self.assertEqual(cfg["max_tokens"], elj.AI_MAX_TOKENS)
+            self.assertEqual(cfg["temperature"], elj.AI_TEMPERATURE)
+            self.assertEqual(cfg["timeout_seconds"], float(elj.AI_TIMEOUT))
+            self.assertEqual(cfg["max_retries"], elj.AI_MAX_RETRIES)
 
 
 class TestCommandLine(unittest.TestCase):

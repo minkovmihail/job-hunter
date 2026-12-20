@@ -49,6 +49,7 @@ def main():
     # Check configuration
     print("\nConfiguration:")
     checks.append(check_file(ROOT / "config/filters.json", "Filter configuration"))
+    checks.append(check_file(ROOT / "config/llm.json", "LLM runtime configuration"))
     
     # Check source code
     print("\nSource Code:")
