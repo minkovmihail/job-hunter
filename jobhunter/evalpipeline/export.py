@@ -4,7 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .utils import job_key, now_iso, write_json_atomic
+from jobhunter.common.jobs import job_key
+from jobhunter.common.json_io import now_iso, write_json
 
 
 def export_decisions(jobs: list[dict[str, Any]],
@@ -48,7 +49,7 @@ def export_decisions(jobs: list[dict[str, Any]],
         "review": out_dir / "location_review.json",
     }
     for name, items in (("approved", approved), ("rejected", rejected), ("review", review)):
-        write_json_atomic(paths[name], {
+        write_json(paths[name], {
             "source": "remotejobdaily",
             "generated_at": now_iso(),
             "count": len(items),

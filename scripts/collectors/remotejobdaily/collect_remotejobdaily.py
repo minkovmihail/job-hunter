@@ -3,7 +3,10 @@ from __future__ import annotations
 import argparse, json, sys
 from pathlib import Path
 
-from jobhunter.remotejobdaily.source import fetch_and_save, extract_dataset, normalize_job, write_json
+from jobhunter.common.json_io import write_json
+from jobhunter.common.storage import ingest, export_shortlist, evaluate
+from jobhunter.remotejobdaily.search_index import matching_job_keys
+from jobhunter.remotejobdaily.source import fetch_and_save, extract_dataset, normalize_job
 from jobhunter.root import RootError, require_root
 
 try:

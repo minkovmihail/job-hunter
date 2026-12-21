@@ -7,19 +7,36 @@ mocked; no real external requests are made.
 The package under test is imported through the installed ``jobhunter``
 package: the modules are reached as ``jobhunter.evalpipeline.*``.
 """
+import http.client
 import threading
 import urllib.error
 from pathlib import Path
 
+# Re-exported for tests that assert the http.client.HTTPException contract.
+HTTPException = http.client.HTTPException
+
 ROOT = Path(__file__).resolve().parents[1]
 
+from jobhunter.common import http as common_http
+from jobhunter.common import json_io
+from jobhunter.common.jobs import job_key
+from jobhunter.common.json_io import load_json, sha256_text, write_json
+from jobhunter.common.http import (
+    MAX_RETRIES,
+    PERMANENT_FAILURE_KINDS,
+    RETRY_AFTER_CAP,
+    RETRY_BACKOFF_CAP,
+    DomainThrottle,
+    _backoff_delay,
+    _classify_http_status,
+    _parse_retry_after,
+)
 from jobhunter.evalpipeline import ai as ai_mod
 from jobhunter.evalpipeline import config as config_mod
 from jobhunter.evalpipeline import downloader
 from jobhunter.evalpipeline import evaluate as evaluate_mod
 from jobhunter.evalpipeline import export as export_mod
 from jobhunter.evalpipeline import extractor
-from jobhunter.evalpipeline import utils
 from jobhunter.evalpipeline.ai import AIError, AI_TIMEOUT, AIClient, extract_json_object, validate_ai_response
 from jobhunter.evalpipeline.browser import find_browser_binary, render_with_headless_browser
 from jobhunter.evalpipeline.config import (
@@ -32,15 +49,6 @@ from jobhunter.evalpipeline.config import (
     resolve_ai_config,
 )
 from jobhunter.evalpipeline.downloader import (
-    MAX_RETRIES,
-    PERMANENT_FAILURE_KINDS,
-    RETRY_AFTER_CAP,
-    RETRY_BACKOFF_CAP,
-    DomainThrottle,
-    HTTPException,
-    _backoff_delay,
-    _classify_http_status,
-    _parse_retry_after,
     download_job,
     download_url,
     phase_download,
@@ -48,7 +56,6 @@ from jobhunter.evalpipeline.downloader import (
 from jobhunter.evalpipeline.evaluate import PROMPT_VERSION, evaluate_one, phase_evaluate
 from jobhunter.evalpipeline.export import export_decisions
 from jobhunter.evalpipeline.extractor import ExtractionError, extract_description
-from jobhunter.evalpipeline.utils import job_key, load_json, sha256_text, write_json_atomic
 
 
 # ---------------------------------------------------------------------------

@@ -50,16 +50,15 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from jobhunter.remotejobdaily.pipeline import ingest
-from jobhunter.remotejobdaily.source import write_json
+from jobhunter.common.http import DomainThrottle, FetchError, fetch_text
+from jobhunter.common.json_io import write_json
+from jobhunter.common.storage import ingest
 from jobhunter.root import RootError, require_root
 
 # Sibling modules, imported relatively so they can never shadow global names.
 from .fetcher import (
-    FetchError,
     build_detail_url,
     build_search_url,
-    fetch_text,
     parse_total_results,
 )
 from .parser import (
@@ -73,6 +72,9 @@ from .filters import (
 )
 
 NAME = "jsgurujobs"
+
+# Politeness: keep consecutive requests to the site >= 1s apart.
+THROTTLE = DomainThrottle(min_interval=1.0)
 
 # Work-format / region parameters fixed for every search request (user
 # decision: mirror the example URL; other filters stay local).
@@ -91,9 +93,9 @@ def print_header(text: str) -> None:
     print("=" * 70)
 
 
-def print_step(step: str, message: str) -> None:
+def print_step(step: str, message: str, **kwargs: Any) -> None:
     """Print a pipeline step."""
-    print(f"[{step}] {message}")
+    print(f"[{step}] {message}", **kwargs)
 
 
 def _normalize_job(card: dict[str, Any]) -> dict[str, Any]:
@@ -181,7 +183,7 @@ def _resolve_posted_date(job: dict[str, Any]) -> None:
     if not job_id:
         return
     try:
-        detail_html = fetch_text(build_detail_url(str(job_id)))
+        detail_html = fetch_text(build_detail_url(str(job_id)), throttle=THROTTLE)
         detail = parse_detail(detail_html)
     except Exception as exc:  # network or parse failure: skip, don't crash
         print(
@@ -320,9 +322,7 @@ def run_pipeline() -> int:
         "count": len(normalized_jobs),
         "jobs": normalized_jobs,
     }
-    temp_json = latest_snapshot_json.with_suffix(".tmp")
-    write_json(temp_json, snapshot_payload)
-    temp_json.replace(latest_snapshot_json)
+    write_json(latest_snapshot_json, snapshot_payload)
     print_step(
         "A",
         f"✓ Collected {len(normalized_jobs)} unique job(s) from {len(keywords)} search(es)",
@@ -382,48 +382,40 @@ def run_pipeline() -> int:
         processed_dir.mkdir(parents=True, exist_ok=True)
 
         # All normalized jobs
-        temp_file = all_jobs_path.with_suffix(".tmp")
-        write_json(temp_file, {
+        write_json(all_jobs_path, {
             "source": NAME,
             "generated_at": now_iso,
             "count": len(normalized_jobs),
             "jobs": normalized_jobs,
         })
-        temp_file.replace(all_jobs_path)
         print_step("G", f"  ✓ {all_jobs_path.relative_to(root)}")
 
         # Keyword matches
-        temp_file = keyword_matches_path.with_suffix(".tmp")
-        write_json(temp_file, {
+        write_json(keyword_matches_path, {
             "source": NAME,
             "generated_at": now_iso,
             "keywords": include_keywords,
             "count": len(keyword_match_jobs),
             "jobs": keyword_match_jobs,
         })
-        temp_file.replace(keyword_matches_path)
         print_step("G", f"  ✓ {keyword_matches_path.relative_to(root)}")
 
         # Shortlist (passed filters)
-        temp_file = shortlist_path.with_suffix(".tmp")
-        write_json(temp_file, {
+        write_json(shortlist_path, {
             "source": NAME,
             "generated_at": now_iso,
             "count": len(passed_jobs),
             "jobs": passed_jobs,
         })
-        temp_file.replace(shortlist_path)
         print_step("G", f"  ✓ {shortlist_path.relative_to(root)}")
 
         # Rejected jobs
-        temp_file = rejected_path.with_suffix(".tmp")
-        write_json(temp_file, {
+        write_json(rejected_path, {
             "source": NAME,
             "generated_at": now_iso,
             "count": len(rejected_jobs),
             "jobs": rejected_jobs,
         })
-        temp_file.replace(rejected_path)
         print_step("G", f"  ✓ {rejected_path.relative_to(root)}")
 
     except Exception as exc:
@@ -489,7 +481,7 @@ def _crawl_keyword(keyword: str, now: datetime, config: dict[str, Any]) -> list[
     later-page failures are logged and end the crawl gracefully.
     """
     url = build_search_url(keyword, work_mode=WORK_MODE, remote_region=REMOTE_REGION, page=1)
-    html = fetch_text(url)  # raises FetchError after 3 attempts
+    html = fetch_text(url, throttle=THROTTLE)  # raises FetchError after retries
 
     total = parse_total_results(html)
     total_pages = (total + 9) // 10 if total else None
@@ -516,7 +508,7 @@ def _crawl_keyword(keyword: str, now: datetime, config: dict[str, Any]) -> list[
         page += 1
         url = build_search_url(keyword, work_mode=WORK_MODE, remote_region=REMOTE_REGION, page=page)
         try:
-            html = fetch_text(url)
+            html = fetch_text(url, throttle=THROTTLE)
         except FetchError as exc:
             print(
                 f"WARNING: fetch failed for page {page} of '{keyword or '(all)'}': {exc}",

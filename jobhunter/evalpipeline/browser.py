@@ -12,7 +12,7 @@ import os
 import shutil
 import subprocess
 
-from .utils import USER_AGENT
+from jobhunter.common.http import USER_AGENT
 
 BROWSER_RENDER_TIMEOUT = 60
 BROWSER_RENDER_ENABLED = os.environ.get("JOB_HUNTER_BROWSER_RENDER", "1") != "0"

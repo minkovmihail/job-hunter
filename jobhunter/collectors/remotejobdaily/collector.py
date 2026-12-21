@@ -28,11 +28,15 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
 
+from jobhunter.common.http import DomainThrottle, fetch_text
+from jobhunter.common.json_io import write_json
+from jobhunter.common.storage import (
+    ingest,
+    evaluate,
+)
 from jobhunter.remotejobdaily.source import (
-    fetch_text,
     extract_dataset,
     normalize_job,
-    write_json,
     SOURCE_URL,
 )
 from jobhunter.remotejobdaily.search_index import (
@@ -40,13 +44,12 @@ from jobhunter.remotejobdaily.search_index import (
     query_tokens,
     ensure_query_shards,
 )
-from jobhunter.remotejobdaily.pipeline import (
-    ingest,
-    evaluate,
-)
 from jobhunter.root import RootError, require_root
 
 NAME = "remotejobdaily"
+
+# Politeness: keep consecutive requests to the site >= 1s apart.
+THROTTLE = DomainThrottle(min_interval=1.0)
 
 
 def print_header(text: str) -> None:
@@ -56,9 +59,9 @@ def print_header(text: str) -> None:
     print('=' * 70)
 
 
-def print_step(step: str, message: str) -> None:
+def print_step(step: str, message: str, **kwargs: Any) -> None:
     """Print a pipeline step."""
-    print(f"[{step}] {message}")
+    print(f"[{step}] {message}", **kwargs)
 
 
 def run() -> int:
@@ -119,7 +122,7 @@ def run_pipeline() -> int:
     print_step("A", "Fetching latest RemoteJobDaily jobs page...")
     
     try:
-        html = fetch_text(SOURCE_URL, timeout=30)
+        html = fetch_text(SOURCE_URL, timeout=30, throttle=THROTTLE)
         data = extract_dataset(html)
         jobs_raw = data.get("jobs", [])
         
@@ -145,10 +148,8 @@ def run_pipeline() -> int:
         temp_html = latest_snapshot_html.with_suffix(".tmp")
         temp_html.write_text(html, encoding="utf-8")
         temp_html.replace(latest_snapshot_html)
-        
-        temp_json = latest_snapshot_json.with_suffix(".tmp")
-        write_json(temp_json, data)
-        temp_json.replace(latest_snapshot_json)
+
+        write_json(latest_snapshot_json, data)
         
         print_step("A", f"✓ Fetched {len(jobs_raw)} jobs from {SOURCE_URL}")
         
@@ -259,48 +260,40 @@ def run_pipeline() -> int:
         processed_dir.mkdir(parents=True, exist_ok=True)
         
         # All normalized jobs
-        temp_file = all_jobs_path.with_suffix(".tmp")
-        write_json(temp_file, {
+        write_json(all_jobs_path, {
             "source": "remotejobdaily",
             "generated_at": now_iso,
             "count": len(normalized_jobs),
             "jobs": normalized_jobs,
         })
-        temp_file.replace(all_jobs_path)
         print_step("G", f"  ✓ {all_jobs_path.relative_to(root)}")
         
         # Keyword matches
-        temp_file = keyword_matches_path.with_suffix(".tmp")
-        write_json(temp_file, {
+        write_json(keyword_matches_path, {
             "source": "remotejobdaily",
             "generated_at": now_iso,
             "keywords": include_keywords,
             "count": len(keyword_match_jobs),
             "jobs": keyword_match_jobs,
         })
-        temp_file.replace(keyword_matches_path)
         print_step("G", f"  ✓ {keyword_matches_path.relative_to(root)}")
         
         # Shortlist (passed filters)
-        temp_file = shortlist_path.with_suffix(".tmp")
-        write_json(temp_file, {
+        write_json(shortlist_path, {
             "source": "remotejobdaily",
             "generated_at": now_iso,
             "count": len(passed_jobs),
             "jobs": passed_jobs,
         })
-        temp_file.replace(shortlist_path)
         print_step("G", f"  ✓ {shortlist_path.relative_to(root)}")
         
         # Rejected jobs
-        temp_file = rejected_path.with_suffix(".tmp")
-        write_json(temp_file, {
+        write_json(rejected_path, {
             "source": "remotejobdaily",
             "generated_at": now_iso,
             "count": len(rejected_jobs),
             "jobs": rejected_jobs,
         })
-        temp_file.replace(rejected_path)
         print_step("G", f"  ✓ {rejected_path.relative_to(root)}")
         
     except Exception as exc:

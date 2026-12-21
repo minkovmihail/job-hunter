@@ -397,21 +397,25 @@ job-hunter/
 │   │   │   └── collector.py    # Collector contract entry point (run() -> int)
 │   │   └── jsgurujobs/
 │   │       ├── collector.py    # JSGuruJobs collector (fetch, parse, filter, export)
-│   │       ├── fetcher.py      # HTTP fetch + URL construction
+│   │       ├── fetcher.py      # Site URL builders + listing parsing
 │   │       ├── parser.py       # Listing/detail parsing
 │   │       └── filters.py      # Keyword filtering on top of shared evaluate()
-│   ├── remotejobdaily/         # RemoteJobDaily library (source, search index, pipeline)
+│   ├── common/                 # Shared, site-agnostic building blocks
+│   │   ├── __init__.py         # Package docstring (no re-exports)
+│   │   ├── http.py             # Fetch primitive: retries, throttle, decoding
+│   │   ├── json_io.py          # Atomic JSON write, load, timestamps, hashing
+│   │   ├── jobs.py             # Stable job identifier (job_key)
+│   │   └── storage.py          # Deterministic evaluation, SQLite, export
+│   ├── remotejobdaily/         # RemoteJobDaily library (source, search index)
 │   │   ├── source.py               # Fetch and normalize
 │   │   ├── search_index.py         # Search-index implementation
-│   │   └── pipeline.py             # Storage and filtering
 │   └── evalpipeline/               # Stage 2: location-restriction evaluator package
 │       ├── __init__.py             # Package docstring + module map
 │       ├── cli.py                  # Stage-2 CLI (parse_args, main)
-│       ├── utils.py                # Shared helpers (JSON I/O, hashing, job keys)
 │       ├── config.py               # Location preferences + AI config (config/llm.json)
 │       ├── browser.py              # Optional headless-browser rendering fallback
 │       ├── extractor.py            # HTML → description text (JSON-LD, selectors, regex)
-│       ├── downloader.py           # Concurrent downloads, retries, caching, throttle
+│       ├── downloader.py           # Downloads via common.http, record schema, caching
 │       ├── ai.py                   # AIClient, prompts, response validation
 │       ├── evaluate.py             # Sequential AI evaluation + evaluation cache
 │       └── export.py               # approved/rejected/review JSON export
@@ -422,7 +426,7 @@ job-hunter/
 │   ├── test_runners.py         # Collector runner / contract tests
 │   ├── test_no_path_mutation.py # Regression guard: imports never touch sys.path
 │   ├── evalpipeline_support.py # Shared helpers for stage 2 tests (mocked HTTP + AI)
-│   ├── test_eval_utils.py      # Stage 2: utils tests
+│   ├── test_eval_utils.py      # Stage 2: common (JSON I/O, job keys) tests
 │   ├── test_eval_config.py     # Stage 2: config/hash tests
 │   ├── test_eval_extractor.py  # Stage 2: description extraction tests
 │   ├── test_eval_downloader.py # Stage 2: download/retry/cache tests

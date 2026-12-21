@@ -57,7 +57,7 @@ def main():
     print("\nSource Code:")
     checks.append(check_file(ROOT / "jobhunter/remotejobdaily/source.py", "Data source"))
     checks.append(check_file(ROOT / "jobhunter/remotejobdaily/search_index.py", "Search index"))
-    checks.append(check_file(ROOT / "jobhunter/remotejobdaily/pipeline.py", "Pipeline logic"))
+    checks.append(check_file(ROOT / "jobhunter/common/storage.py", "Pipeline logic"))
     checks.append(check_file(ROOT / "jobhunter/collectors/remotejobdaily/collector.py", "RemoteJobDaily collector"))
     checks.append(check_file(ROOT / "jobhunter/evalpipeline/cli.py", "Stage-2 evaluator CLI"))
 

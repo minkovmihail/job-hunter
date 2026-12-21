@@ -6,7 +6,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from .source import fetch_text
+from jobhunter.common.http import DomainThrottle, fetch_text
 
 
 def decode_delta_base36(encoded: str) -> list[int]:
@@ -48,6 +48,10 @@ def fold(value: str) -> str:
 STOP_WORDS = frozenset(
     "a an and are as at be by for from in is it of on or the to with".split()
 )
+
+# Politeness: keep consecutive shard downloads >= 1s apart (same stance as
+# the RemoteJobDaily collector).
+THROTTLE = DomainThrottle(min_interval=1.0)
 
 
 def query_tokens(query: str) -> list[str]:
@@ -137,7 +141,7 @@ def ensure_query_shards(query: str, shard_dir: Path) -> None:
             load_shard(path)
             continue
         url = f"https://remotejobdaily.com/s/{name}.json"
-        body = fetch_text(url)
+        body = fetch_text(url, throttle=THROTTLE)
         value = json.loads(body)
         if not isinstance(value, dict):
             raise ValueError(f"Expected JSON object from index shard: {url}")

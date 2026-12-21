@@ -2,7 +2,7 @@ import json, tempfile, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from jobhunter.remotejobdaily.pipeline import evaluate, ingest, export_shortlist
+from jobhunter.common.storage import evaluate, ingest, export_shortlist
 class PipelineTests(unittest.TestCase):
  def setUp(self):
   self.now=datetime(2026,12,17,12,tzinfo=timezone.utc)

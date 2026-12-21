@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from jobhunter.common.jobs import job_key
+from jobhunter.common.json_io import load_json
 from jobhunter.root import ENV_VAR, RootError, require_root
 
 from .ai import AIClient
@@ -27,7 +29,6 @@ from .config import (
 from .downloader import phase_download
 from .evaluate import phase_evaluate
 from .export import export_decisions
-from .utils import job_key, load_json
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

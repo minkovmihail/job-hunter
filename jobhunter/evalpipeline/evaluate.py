@@ -18,8 +18,10 @@ from .ai import (
     extract_json_object,
     validate_ai_response,
 )
+from jobhunter.common.jobs import job_key
+from jobhunter.common.json_io import load_json, now_iso, write_json
+
 from .config import AI_MAX_RETRIES
-from .utils import job_key, load_json, now_iso, write_json_atomic
 
 PROMPT_VERSION = "loc-eval-v1"
 
@@ -170,7 +172,7 @@ def phase_evaluate(jobs: list[dict[str, Any]],
         results[key] = rec
 
     # Persist full evaluation state (including errors so they can be retried).
-    write_json_atomic(evaluations_path, {
+    write_json(evaluations_path, {
         "generated_at": now_iso(),
         "prompt_version": PROMPT_VERSION,
         "config_hash": prefs["hash"],

@@ -6,16 +6,15 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.request import Request, urlopen
+
+from jobhunter.common.http import DomainThrottle, fetch_text
+from jobhunter.common.json_io import write_json
 
 SOURCE_URL = "https://remotejobdaily.com/jobs#c0r3"
 BASE_URL = "https://remotejobdaily.com/"
 
-
-def fetch_text(url: str, timeout: int = 30) -> str:
-    request = Request(url, headers={"User-Agent": "job-hunter/0.1 (+personal research)"})
-    with urlopen(request, timeout=timeout) as response:
-        return response.read().decode("utf-8", errors="replace")
+# Politeness: keep consecutive requests to the site >= 1s apart.
+THROTTLE = DomainThrottle(min_interval=1.0)
 
 
 def extract_dataset(html: str) -> dict[str, Any]:
@@ -68,13 +67,8 @@ def load_snapshot(html_path: Path) -> dict[str, Any]:
     return extract_dataset(html_path.read_text(encoding="utf-8", errors="replace"))
 
 
-def write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
 def fetch_and_save(out_dir: Path) -> tuple[Path, Path]:
-    html = fetch_text(SOURCE_URL)
+    html = fetch_text(SOURCE_URL, timeout=30, throttle=THROTTLE)
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     html_path = out_dir / f"jobs_{stamp}.html"

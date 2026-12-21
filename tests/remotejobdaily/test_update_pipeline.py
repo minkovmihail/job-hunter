@@ -20,8 +20,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch, MagicMock
 
-from jobhunter.remotejobdaily.source import extract_dataset, normalize_job, write_json
-from jobhunter.remotejobdaily.pipeline import ingest, evaluate, dedup_key, connect
+from jobhunter.common.json_io import write_json
+from jobhunter.common.storage import ingest, evaluate, dedup_key, connect
+from jobhunter.remotejobdaily.source import extract_dataset, normalize_job
 from jobhunter.remotejobdaily.search_index import (
     query_tokens,
     hits_for_prefix,

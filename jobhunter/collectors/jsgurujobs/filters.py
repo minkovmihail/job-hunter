@@ -32,10 +32,10 @@ is the correct conservative behavior).
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from jobhunter.remotejobdaily.pipeline import evaluate as _shared_evaluate
+from jobhunter.common.storage import evaluate as _shared_evaluate
 
 
 def keyword_matches(job: dict[str, Any], keywords: list[str]) -> bool:
@@ -72,7 +72,7 @@ def evaluate_jsgurujobs(
     evaluate() reports a keyword miss that keyword_matches() contradicts,
     the keyword reason is dropped (the skills check wins).
     """
-    now = now or datetime.now()
+    now = now or datetime.now(timezone.utc)
 
     inc = [str(x).casefold() for x in cfg.get("include_keywords", []) if str(x).strip()]
     if inc and not keyword_matches(job, inc):

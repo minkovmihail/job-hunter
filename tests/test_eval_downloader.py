@@ -32,6 +32,7 @@ from evalpipeline_support import (
     sha256_text,
 )
 
+from jobhunter.common import http
 from jobhunter.evalpipeline import downloader
 
 
@@ -41,10 +42,10 @@ class TestRetryAndClassification(unittest.TestCase):
     def setUp(self):
         self.throttle = DomainThrottle(min_interval=0.0)
         # Keep retries fast.
-        patcher = patch.object(downloader.time, "sleep")
+        patcher = patch.object(http.time, "sleep")
         patcher.start()
         self.addCleanup(patcher.stop)
-        patcher = patch.object(downloader.random, "uniform", lambda a, b: 0)
+        patcher = patch.object(http.random, "uniform", lambda a, b: 0)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -208,10 +209,10 @@ class TestDownloadDiagnostics(unittest.TestCase):
 
     def setUp(self):
         self.throttle = DomainThrottle(min_interval=0.0)
-        patcher = patch.object(downloader.time, "sleep")
+        patcher = patch.object(http.time, "sleep")
         patcher.start()
         self.addCleanup(patcher.stop)
-        patcher = patch.object(downloader.random, "uniform", lambda a, b: 0)
+        patcher = patch.object(http.random, "uniform", lambda a, b: 0)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -396,7 +397,7 @@ class TestDownloading(unittest.TestCase):
             "https://example.com/job/1": urllib.error.URLError("dns failure")
         })
         # Patch sleep/backoff to keep the test fast
-        with patch.object(downloader.time, "sleep"), patch.object(downloader.random, "uniform", lambda a, b: 0):
+        with patch.object(http.time, "sleep"), patch.object(http.random, "uniform", lambda a, b: 0):
             record = download_job(make_job(), self.throttle, opener=opener)
         self.assertEqual(record["download_status"], "failed")
         self.assertIn("URLError", record["download_error"])
@@ -405,7 +406,7 @@ class TestDownloading(unittest.TestCase):
         opener = make_opener({
             "https://example.com/job/1": TimeoutError("timed out")
         })
-        with patch.object(downloader.time, "sleep"), patch.object(downloader.random, "uniform", lambda a, b: 0):
+        with patch.object(http.time, "sleep"), patch.object(http.random, "uniform", lambda a, b: 0):
             record = download_job(make_job(), self.throttle, opener=opener)
         self.assertEqual(record["download_status"], "failed")
 
@@ -445,7 +446,7 @@ class TestDownloading(unittest.TestCase):
             "https://b.example.com/2": urllib.error.URLError("boom"),
             "https://c.example.com/3": FakeResponse(SAMPLE_HTML.encode()),
         })
-        with patch.object(downloader.time, "sleep"), patch.object(downloader.random, "uniform", lambda a, b: 0):
+        with patch.object(http.time, "sleep"), patch.object(http.random, "uniform", lambda a, b: 0):
             with tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp) / "desc.json"
                 report = Path(tmp) / "report.json"
@@ -485,10 +486,10 @@ class TestCaching(unittest.TestCase):
     def setUp(self):
         self.throttle = DomainThrottle(min_interval=0.0)
         # Keep retry backoff fast (temporary failures retry up to MAX_RETRIES).
-        patcher = patch.object(downloader.time, "sleep")
+        patcher = patch.object(http.time, "sleep")
         patcher.start()
         self.addCleanup(patcher.stop)
-        patcher = patch.object(downloader.random, "uniform", lambda a, b: 0)
+        patcher = patch.object(http.random, "uniform", lambda a, b: 0)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -552,7 +553,7 @@ class TestCaching(unittest.TestCase):
         opener = make_opener({
             "https://example.com/job/1": urllib.error.URLError("network down")
         })
-        with patch.object(downloader.time, "sleep"), patch.object(downloader.random, "uniform", lambda a, b: 0):
+        with patch.object(http.time, "sleep"), patch.object(http.random, "uniform", lambda a, b: 0):
             with tempfile.TemporaryDirectory() as tmp:
                 merged = self._run_phase([job], existing, tmp, opener=opener)
         self.assertEqual(merged["id:1"]["download_status"], "cached")

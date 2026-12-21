@@ -3,7 +3,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from jobhunter.remotejobdaily.pipeline import ingest, export_shortlist, evaluate
+from jobhunter.common.storage import ingest, export_shortlist, evaluate
 from jobhunter.remotejobdaily.search_index import matching_job_keys
 from jobhunter.root import RootError, require_root
 

@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .utils import load_json, sha256_text
+from jobhunter.common.json_io import load_json, sha256_text
 
 # AI runtime defaults, used only when config/llm.json does not override them.
 AI_TIMEOUT = 300

@@ -1,4 +1,4 @@
-"""Tests for jobhunter.evalpipeline.utils: shortlist reading, JSON I/O, job keys."""
+"""Tests for jobhunter.common: shortlist reading, JSON I/O, job keys."""
 import json
 import tempfile
 import unittest
@@ -6,7 +6,13 @@ from pathlib import Path
 
 from evalpipeline_support import make_job
 
-from jobhunter.evalpipeline import utils
+from jobhunter.common import jobs as jobs_mod
+from jobhunter.common import json_io as json_io_mod
+
+# The shared helpers are re-exported through the support module so the
+# individual test files keep working after the helper move to common/.
+load_json = json_io_mod.load_json
+job_key = jobs_mod.job_key
 
 
 class TestShortlistReading(unittest.TestCase):
@@ -18,23 +24,23 @@ class TestShortlistReading(unittest.TestCase):
                 "source": "remotejobdaily", "generated_at": "now",
                 "count": 2, "jobs": jobs,
             }))
-            data = utils.load_json(path)
+            data = load_json(path)
             self.assertIsInstance(data, dict)
             self.assertEqual(len(data["jobs"]), 2)
             self.assertEqual(data["jobs"][0]["source_id"], "1")
 
     def test_missing_shortlist(self):
-        self.assertIsNone(utils.load_json(Path("/nonexistent/shortlist.json")))
+        self.assertIsNone(load_json(Path("/nonexistent/shortlist.json")))
 
     def test_job_key_source_id_and_url_fallback(self):
         job = make_job("42")
-        self.assertEqual(utils.job_key(job), "id:42")
+        self.assertEqual(job_key(job), "id:42")
         no_id = make_job(source_id=None)
-        self.assertEqual(utils.job_key(no_id), f"url:{no_id['url']}")
+        self.assertEqual(job_key(no_id), f"url:{no_id['url']}")
 
     def test_job_key_url_fallback_normalized(self):
         job = make_job(source_id=None, url="https://x.com/j/1/")
-        self.assertEqual(utils.job_key(job), "url:https://x.com/j/1")
+        self.assertEqual(job_key(job), "url:https://x.com/j/1")
 
 
 if __name__ == "__main__":

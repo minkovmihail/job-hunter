@@ -20,6 +20,7 @@ ENTRY_POINTS = [
     "jobhunter.runner",
     "jobhunter.root",
     "jobhunter.collectors",
+    "jobhunter.common",
     "jobhunter.remotejobdaily",
     "jobhunter.evalpipeline.cli",
     "jobhunter.collectors.remotejobdaily",
