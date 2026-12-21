@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import html as html_lib
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 # One listing card. The opening div is the card boundary.
@@ -181,11 +181,6 @@ def parse_relative_age_days(posted_text: str, now: datetime) -> float | None:
         "year": 365.0,
     }[unit]
     return amount * factor
-
-
-def relative_age_cutoff(now: datetime, days: float) -> datetime:
-    """UTC datetime ``days`` before ``now`` (used for age comparisons)."""
-    return now - timedelta(days=days)
 
 
 def parse_detail(html: str) -> dict[str, Any]:

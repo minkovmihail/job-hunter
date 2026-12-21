@@ -98,7 +98,6 @@ class FetchResult(NamedTuple):
     content_type: str
     final_url: str
     retries: int
-    retry_after: float | None
 
 
 class DomainThrottle:
@@ -291,7 +290,6 @@ def fetch_response(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
                     content_type=content_type,
                     final_url=final_url,
                     retries=retries,
-                    retry_after=retry_after,
                 )
             except urllib.error.HTTPError as exc:
                 resp_headers = exc.headers
@@ -308,18 +306,12 @@ def fetch_response(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
                     url=url, kind=kind, http_status=exc.code,
                     retries=attempt, retry_after=retry_after, final_url=url,
                 ) from exc
-            except (TimeoutError, socket.timeout) as exc:
-                last_exc = exc
-                last_kind = "timeout"
-                if attempt < MAX_RETRIES and time.monotonic() < deadline:
-                    retries += 1
-                    time.sleep(_backoff_delay(attempt, None))
-                    continue
-                break
-            except (urllib.error.URLError, OSError, ValueError, HTTPException) as exc:
+            except (urllib.error.URLError, OSError, ValueError, HTTPException,
+                    TimeoutError, socket.timeout) as exc:
                 last_exc = exc
                 reason = getattr(exc, "reason", exc)
-                if isinstance(reason, (TimeoutError, socket.timeout)):
+                if isinstance(exc, (TimeoutError, socket.timeout)) \
+                        or isinstance(reason, (TimeoutError, socket.timeout)):
                     last_kind = "timeout"
                 else:
                     last_kind = "network"

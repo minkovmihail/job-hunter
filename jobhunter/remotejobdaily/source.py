@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -26,11 +25,6 @@ def extract_dataset(html: str) -> dict[str, Any]:
     if not isinstance(data.get("jobs"), list):
         raise ValueError("Embedded dataset has no jobs array")
     return data
-
-
-def fold(value: str) -> str:
-    value = unicodedata.normalize("NFD", value.lower())
-    return "".join(ch for ch in value if unicodedata.category(ch) != "Mn")
 
 
 def normalize_job(job: dict[str, Any], dataset: dict[str, Any]) -> dict[str, Any]:

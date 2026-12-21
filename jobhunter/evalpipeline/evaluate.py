@@ -81,6 +81,16 @@ def evaluate_one(client: AIClient, job: dict[str, Any], description: str,
     raise AIError(str(last_error) if last_error else "unknown AI failure")
 
 
+def _job_identity(job: dict[str, Any]) -> dict[str, Any]:
+    """The stable identity fields shared by every evaluation record."""
+    return {
+        "source_id": job.get("source_id"),
+        "title": job.get("title"),
+        "company": job.get("company"),
+        "url": job.get("url"),
+    }
+
+
 def phase_evaluate(jobs: list[dict[str, Any]],
                    descriptions: dict[str, dict[str, Any]],
                    prefs: dict[str, Any],
@@ -104,10 +114,7 @@ def phase_evaluate(jobs: list[dict[str, Any]],
         if not desc or desc.get("download_status") not in ("success", "cached"):
             results[job_key(job)] = {
                 "job_key": job_key(job),
-                "source_id": job.get("source_id"),
-                "title": job.get("title"),
-                "company": job.get("company"),
-                "url": job.get("url"),
+                **_job_identity(job),
                 "status": "no_description",
                 "decision": None,
                 "error": "no successfully downloaded description",
@@ -127,10 +134,7 @@ def phase_evaluate(jobs: list[dict[str, Any]],
         key = job_key(job)
         rec = {
             "job_key": key,
-            "source_id": job.get("source_id"),
-            "title": job.get("title"),
-            "company": job.get("company"),
-            "url": job.get("url"),
+            **_job_identity(job),
             "content_hash": desc.get("content_hash"),
             "config_hash": prefs["hash"],
             "prompt_version": PROMPT_VERSION,

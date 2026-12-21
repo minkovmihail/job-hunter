@@ -21,15 +21,19 @@ failure. Exit codes: 0 = success, 1 = pipeline error, 130 = interrupted.
 """
 from __future__ import annotations
 
-import json
 import sys
-import traceback
-from collections import Counter
 from datetime import datetime, timezone
-from typing import Any
 
 from jobhunter.common.http import DomainThrottle, fetch_text
 from jobhunter.common.json_io import write_json
+from jobhunter.common.pipeline import (
+    apply_filters,
+    export_jobs,
+    load_config,
+    print_step,
+    print_summary,
+    run_collector,
+)
 from jobhunter.common.storage import (
     ingest,
     evaluate,
@@ -44,7 +48,7 @@ from jobhunter.remotejobdaily.search_index import (
     query_tokens,
     ensure_query_shards,
 )
-from jobhunter.root import RootError, require_root
+from jobhunter.root import require_root
 
 NAME = "remotejobdaily"
 
@@ -52,32 +56,9 @@ NAME = "remotejobdaily"
 THROTTLE = DomainThrottle(min_interval=1.0)
 
 
-def print_header(text: str) -> None:
-    """Print a formatted section header."""
-    print(f"\n{'=' * 70}")
-    print(text)
-    print('=' * 70)
-
-
-def print_step(step: str, message: str, **kwargs: Any) -> None:
-    """Print a pipeline step."""
-    print(f"[{step}] {message}", **kwargs)
-
-
 def run() -> int:
     """Collector entry point required by the collector contract."""
-    try:
-        return run_pipeline()
-    except KeyboardInterrupt:
-        print("\n\nInterrupted by user.", file=sys.stderr)
-        return 130
-    except RootError as exc:
-        print(f"\nERROR: {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:
-        print(f"\n\nFATAL ERROR: {exc}", file=sys.stderr)
-        traceback.print_exc()
-        return 1
+    return run_collector(run_pipeline)
 
 
 def run_pipeline() -> int:
@@ -88,23 +69,16 @@ def run_pipeline() -> int:
 
     root = require_root()
 
-    # Load configuration
-    config_path = root / "config" / "filters.json"
-    if not config_path.exists():
-        print(f"ERROR: Config file not found: {config_path}", file=sys.stderr)
+    config, include_keywords = load_config(root)
+    if config is None:
         return 1
-    
-    with config_path.open(encoding="utf-8") as f:
-        config = json.load(f)
-    
-    include_keywords = [str(x).strip() for x in config.get("include_keywords", []) if str(x).strip()]
-    
+
     # Paths
     raw_dir = root / "data" / "raw" / "remotejobdaily"
     shards_dir = raw_dir / "shards"
     processed_dir = root / "data" / "processed"
     db_path = root / "data" / "jobs.sqlite3"
-    
+
     # Output files
     latest_snapshot_html = raw_dir / "jobs_snapshot.html"
     latest_snapshot_json = raw_dir / "latest.json"
@@ -112,24 +86,24 @@ def run_pipeline() -> int:
     keyword_matches_path = processed_dir / "keyword_matches.json"
     shortlist_path = processed_dir / "shortlist.json"
     rejected_path = processed_dir / "rejected_jobs.json"
-    
+
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
-    
+
     # -------------------------------------------------------------------------
     # STEP A: Fetch latest data
     # -------------------------------------------------------------------------
     print_step("A", "Fetching latest RemoteJobDaily jobs page...")
-    
+
     try:
         html = fetch_text(SOURCE_URL, timeout=30, throttle=THROTTLE)
         data = extract_dataset(html)
         jobs_raw = data.get("jobs", [])
-        
+
         if not jobs_raw:
             print("WARNING: No jobs found in fetched page.", file=sys.stderr)
             return 1
-        
+
         # Normalize before writing snapshots to ensure data integrity
         normalized_jobs = []
         for raw_job in jobs_raw:
@@ -138,11 +112,11 @@ def run_pipeline() -> int:
                 normalized_jobs.append(normalized)
             except Exception as exc:
                 print(f"WARNING: Failed to normalize job {raw_job.get('n', 'unknown')}: {exc}", file=sys.stderr)
-        
+
         if not normalized_jobs:
             print("WARNING: Failed to normalize any jobs.", file=sys.stderr)
             return 1
-        
+
         # Save HTML and JSON snapshots atomically after successful normalization
         raw_dir.mkdir(parents=True, exist_ok=True)
         temp_html = latest_snapshot_html.with_suffix(".tmp")
@@ -150,19 +124,19 @@ def run_pipeline() -> int:
         temp_html.replace(latest_snapshot_html)
 
         write_json(latest_snapshot_json, data)
-        
+
         print_step("A", f"✓ Fetched {len(jobs_raw)} jobs from {SOURCE_URL}")
-        
+
     except Exception as exc:
         print_step("A", f"✗ Failed to fetch or parse page: {exc}", file=sys.stderr)
         print("\nPreserving previous snapshot files.", file=sys.stderr)
         return 1
-    
+
     # -------------------------------------------------------------------------
     # STEP B: Refresh search index
     # -------------------------------------------------------------------------
     print_step("B", "Refreshing search-index shards...")
-    
+
     if include_keywords:
         try:
             for query in include_keywords:
@@ -170,7 +144,7 @@ def run_pipeline() -> int:
                 if not tokens:
                     continue
                 ensure_query_shards(query, shards_dir)
-            
+
             print_step("B", f"✓ Search-index shards ready for {len(include_keywords)} keyword(s)")
         except Exception as exc:
             print_step("B", f"✗ Failed to download search-index shards: {exc}", file=sys.stderr)
@@ -178,68 +152,60 @@ def run_pipeline() -> int:
             return 1
     else:
         print_step("B", "No include keywords configured; skipping shard refresh")
-    
+
     # -------------------------------------------------------------------------
     # STEP C: Apply keyword matching
     # -------------------------------------------------------------------------
     print_step("C", "Applying keyword matching...")
-    
+
     index_ids, index_urls = (set(), set())
     keyword_match_jobs = []
-    
+
     if include_keywords:
         try:
             index_ids, index_urls = matching_job_keys(normalized_jobs, include_keywords, shards_dir)
             print_step("C", f"✓ Found {len(index_ids)} posting IDs and {len(index_urls)} URLs matching keywords")
-            
+
             # Identify keyword-matched jobs
             for job in normalized_jobs:
                 source_id = job.get("source_id")
                 url = str(job.get("url") or "").strip().rstrip("/")
-                
+
                 is_match = (
                     (source_id is not None and str(source_id) in index_ids) or
                     (url and url in index_urls)
                 )
-                
+
                 if is_match:
                     keyword_match_jobs.append(job)
-            
+
             print_step("C", f"✓ {len(keyword_match_jobs)} jobs match configured keywords")
-            
+
         except Exception as exc:
             print_step("C", f"✗ Keyword matching failed: {exc}", file=sys.stderr)
             return 1
     else:
         print_step("C", "No include keywords configured; all jobs treated as keyword matches")
         keyword_match_jobs = normalized_jobs
-    
+
     # -------------------------------------------------------------------------
     # STEP E: Apply deterministic filters
     # -------------------------------------------------------------------------
     print_step("E", "Applying deterministic filters...")
-    
-    passed_jobs = []
-    rejected_jobs = []
-    rejection_reasons = Counter()
-    
-    for job in normalized_jobs:
-        reasons = evaluate(job, config, now, index_ids, index_urls)
-        
-        if reasons:
-            rejected_jobs.append({**job, "_rejection_reasons": reasons})
-            rejection_reasons.update(reasons)
-        else:
-            passed_jobs.append(job)
-    
+
+    passed_jobs, rejected_jobs, rejection_reasons = apply_filters(
+        normalized_jobs,
+        lambda job: evaluate(job, config, now, index_ids, index_urls),
+    )
+
     print_step("E", f"✓ {len(passed_jobs)} jobs passed all filters")
     print_step("E", f"✓ {len(rejected_jobs)} jobs rejected")
-    
+
     # -------------------------------------------------------------------------
     # STEP F: Deduplicate and update storage
     # -------------------------------------------------------------------------
     print_step("F", "Deduplicating and updating SQLite database...")
-    
+
     stats = ingest(
         normalized_jobs,
         config,
@@ -248,97 +214,46 @@ def run_pipeline() -> int:
         index_match_ids=index_ids,
         index_match_urls=index_urls,
     )
-    
+
     print_step("F", f"✓ Inserted {stats['inserted']} new jobs, updated {stats['updated']} existing jobs")
-    
+
     # -------------------------------------------------------------------------
     # STEP G: Export JSON files
     # -------------------------------------------------------------------------
     print_step("G", "Exporting JSON files...")
-    
+
     try:
         processed_dir.mkdir(parents=True, exist_ok=True)
-        
-        # All normalized jobs
-        write_json(all_jobs_path, {
-            "source": "remotejobdaily",
-            "generated_at": now_iso,
-            "count": len(normalized_jobs),
-            "jobs": normalized_jobs,
-        })
-        print_step("G", f"  ✓ {all_jobs_path.relative_to(root)}")
-        
-        # Keyword matches
-        write_json(keyword_matches_path, {
-            "source": "remotejobdaily",
-            "generated_at": now_iso,
-            "keywords": include_keywords,
-            "count": len(keyword_match_jobs),
-            "jobs": keyword_match_jobs,
-        })
-        print_step("G", f"  ✓ {keyword_matches_path.relative_to(root)}")
-        
-        # Shortlist (passed filters)
-        write_json(shortlist_path, {
-            "source": "remotejobdaily",
-            "generated_at": now_iso,
-            "count": len(passed_jobs),
-            "jobs": passed_jobs,
-        })
-        print_step("G", f"  ✓ {shortlist_path.relative_to(root)}")
-        
-        # Rejected jobs
-        write_json(rejected_path, {
-            "source": "remotejobdaily",
-            "generated_at": now_iso,
-            "count": len(rejected_jobs),
-            "jobs": rejected_jobs,
-        })
-        print_step("G", f"  ✓ {rejected_path.relative_to(root)}")
-        
+        export_jobs(root, NAME, now_iso, [
+            (all_jobs_path, normalized_jobs, None),
+            (keyword_matches_path, keyword_match_jobs, {"keywords": include_keywords}),
+            (shortlist_path, passed_jobs, None),
+            (rejected_path, rejected_jobs, None),
+        ])
     except Exception as exc:
         print_step("G", f"✗ Export failed: {exc}", file=sys.stderr)
         return 1
-    
+
     # -------------------------------------------------------------------------
     # STEP H: Print summary
     # -------------------------------------------------------------------------
-    print("\n" + "=" * 70)
-    print("JOB UPDATE COMPLETE")
-    print("=" * 70)
-    
-    print("\nSource:")
-    print("  RemoteJobDaily\n")
-    
-    print(f"Jobs in latest snapshot: {len(jobs_raw):,}")
-    print(f"New jobs discovered: {stats['inserted']:,}")
-    print(f"Existing jobs updated: {stats['updated']:,}")
-    print(f"Total jobs stored: {stats['inserted'] + stats['updated']:,}\n")
-    
-    print("Keyword matching:")
-    print(f"  Configured keywords: {', '.join(include_keywords) if include_keywords else '(none)'}")
-    print(f"  Keyword matches: {len(keyword_match_jobs):,}\n")
-    
-    print("Deterministic filtering:")
-    print(f"  Passed: {len(passed_jobs):,}")
-    print(f"  Rejected: {len(rejected_jobs):,}")
-    
-    if rejection_reasons:
-        print("\nTop rejection reasons:")
-        for reason, count in rejection_reasons.most_common(5):
-            print(f"  - {reason}: {count:,}")
-    
-    print("\nExports:")
-    print(f"  - {latest_snapshot_json.relative_to(root)}")
-    print(f"  - {all_jobs_path.relative_to(root)}")
-    print(f"  - {keyword_matches_path.relative_to(root)}")
-    print(f"  - {shortlist_path.relative_to(root)}")
-    print(f"  - {rejected_path.relative_to(root)}")
-    
-    print("\n" + "=" * 70)
-    print("Run complete. Review exports above for next steps.")
-    print("=" * 70 + "\n")
-    
+    print_summary(
+        root,
+        source_label="RemoteJobDaily",
+        collected_label="Jobs in latest snapshot",
+        collected=len(jobs_raw),
+        stats=stats,
+        include_keywords=include_keywords,
+        keyword_matches=len(keyword_match_jobs),
+        passed_jobs=passed_jobs,
+        rejected_jobs=rejected_jobs,
+        rejection_reasons=rejection_reasons,
+        export_paths=[
+            latest_snapshot_json, all_jobs_path, keyword_matches_path,
+            shortlist_path, rejected_path,
+        ],
+    )
+
     return 0
 
 

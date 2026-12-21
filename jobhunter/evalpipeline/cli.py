@@ -158,7 +158,8 @@ def main(argv: list[str] | None = None) -> int:
     ai_errors = sum(1 for e in evaluations.values() if e.get("status") == "error")
     no_desc = sum(1 for e in evaluations.values() if e.get("status") == "no_description")
 
-    n_evaluable = len(evaluable_count(descriptions))
+    n_evaluable = sum(1 for v in descriptions.values()
+                      if v.get("download_status") in ("success", "cached"))
     print(f"\n[{n_evaluable}/{n_evaluable}] Evaluation complete")
     print(f"\nCompatible: {compatible}")
     print(f"Incompatible: {incompatible}")
@@ -178,11 +179,6 @@ def main(argv: list[str] | None = None) -> int:
     print("Stage 2 complete. Review location_review.json for uncertain/error cases.")
     print("=" * 70)
     return 0
-
-
-def evaluable_count(descriptions: dict[str, dict[str, Any]]) -> list[str]:
-    return [k for k, v in descriptions.items()
-            if v.get("download_status") in ("success", "cached")]
 
 
 if __name__ == "__main__":

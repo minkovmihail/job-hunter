@@ -43,17 +43,22 @@ failure. Exit codes: 0 = success, 1 = pipeline error, 130 = interrupted.
 """
 from __future__ import annotations
 
-import json
 import sys
-import traceback
-from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from jobhunter.common.http import DomainThrottle, FetchError, fetch_text
 from jobhunter.common.json_io import write_json
+from jobhunter.common.pipeline import (
+    apply_filters,
+    export_jobs,
+    load_config,
+    print_step,
+    print_summary,
+    run_collector,
+)
 from jobhunter.common.storage import ingest
-from jobhunter.root import RootError, require_root
+from jobhunter.root import require_root
 
 # Sibling modules, imported relatively so they can never shadow global names.
 from .fetcher import (
@@ -84,18 +89,6 @@ REMOTE_REGION = "worldwide"
 # Safety cap on pagination per keyword (guards against a malformed
 # paginator; real result sets are far smaller).
 MAX_PAGES_PER_KEYWORD = 100
-
-
-def print_header(text: str) -> None:
-    """Print a formatted section header."""
-    print(f"\n{'=' * 70}")
-    print(text)
-    print("=" * 70)
-
-
-def print_step(step: str, message: str, **kwargs: Any) -> None:
-    """Print a pipeline step."""
-    print(f"[{step}] {message}", **kwargs)
 
 
 def _normalize_job(card: dict[str, Any]) -> dict[str, Any]:
@@ -203,18 +196,7 @@ def _resolve_posted_date(job: dict[str, Any]) -> None:
 
 def run() -> int:
     """Collector entry point required by the collector contract."""
-    try:
-        return run_pipeline()
-    except KeyboardInterrupt:
-        print("\n\nInterrupted by user.", file=sys.stderr)
-        return 130
-    except RootError as exc:
-        print(f"\nERROR: {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:
-        print(f"\n\nFATAL ERROR: {exc}", file=sys.stderr)
-        traceback.print_exc()
-        return 1
+    return run_collector(run_pipeline)
 
 
 def run_pipeline() -> int:
@@ -225,18 +207,9 @@ def run_pipeline() -> int:
 
     root = require_root()
 
-    # Load configuration
-    config_path = root / "config" / "filters.json"
-    if not config_path.exists():
-        print(f"ERROR: Config file not found: {config_path}", file=sys.stderr)
+    config, include_keywords = load_config(root)
+    if config is None:
         return 1
-
-    with config_path.open(encoding="utf-8") as f:
-        config = json.load(f)
-
-    include_keywords = [
-        str(x).strip() for x in config.get("include_keywords", []) if str(x).strip()
-    ]
 
     # Paths
     raw_dir = root / "data" / "raw" / "jsgurujobs"
@@ -349,17 +322,10 @@ def run_pipeline() -> int:
     # -------------------------------------------------------------------------
     print_step("E", "Applying deterministic filters...")
 
-    passed_jobs = []
-    rejected_jobs = []
-    rejection_reasons: Counter = Counter()
-
-    for job in normalized_jobs:
-        reasons = evaluate_jsgurujobs(job, config, now)
-        if reasons:
-            rejected_jobs.append({**job, "_rejection_reasons": reasons})
-            rejection_reasons.update(reasons)
-        else:
-            passed_jobs.append(job)
+    passed_jobs, rejected_jobs, rejection_reasons = apply_filters(
+        normalized_jobs,
+        lambda job: evaluate_jsgurujobs(job, config, now),
+    )
 
     print_step("E", f"✓ {len(passed_jobs)} jobs passed all filters")
     print_step("E", f"✓ {len(rejected_jobs)} jobs rejected")
@@ -380,44 +346,12 @@ def run_pipeline() -> int:
 
     try:
         processed_dir.mkdir(parents=True, exist_ok=True)
-
-        # All normalized jobs
-        write_json(all_jobs_path, {
-            "source": NAME,
-            "generated_at": now_iso,
-            "count": len(normalized_jobs),
-            "jobs": normalized_jobs,
-        })
-        print_step("G", f"  ✓ {all_jobs_path.relative_to(root)}")
-
-        # Keyword matches
-        write_json(keyword_matches_path, {
-            "source": NAME,
-            "generated_at": now_iso,
-            "keywords": include_keywords,
-            "count": len(keyword_match_jobs),
-            "jobs": keyword_match_jobs,
-        })
-        print_step("G", f"  ✓ {keyword_matches_path.relative_to(root)}")
-
-        # Shortlist (passed filters)
-        write_json(shortlist_path, {
-            "source": NAME,
-            "generated_at": now_iso,
-            "count": len(passed_jobs),
-            "jobs": passed_jobs,
-        })
-        print_step("G", f"  ✓ {shortlist_path.relative_to(root)}")
-
-        # Rejected jobs
-        write_json(rejected_path, {
-            "source": NAME,
-            "generated_at": now_iso,
-            "count": len(rejected_jobs),
-            "jobs": rejected_jobs,
-        })
-        print_step("G", f"  ✓ {rejected_path.relative_to(root)}")
-
+        export_jobs(root, NAME, now_iso, [
+            (all_jobs_path, normalized_jobs, None),
+            (keyword_matches_path, keyword_match_jobs, {"keywords": include_keywords}),
+            (shortlist_path, passed_jobs, None),
+            (rejected_path, rejected_jobs, None),
+        ])
     except Exception as exc:
         print_step("G", f"✗ Export failed: {exc}", file=sys.stderr)
         return 1
@@ -425,41 +359,22 @@ def run_pipeline() -> int:
     # -------------------------------------------------------------------------
     # STEP H: Print summary
     # -------------------------------------------------------------------------
-    print("\n" + "=" * 70)
-    print("JOB UPDATE COMPLETE")
-    print("=" * 70)
-
-    print("\nSource:")
-    print("  jsgurujobs.com\n")
-
-    print(f"Jobs collected: {len(normalized_jobs):,}")
-    print(f"New jobs discovered: {stats['inserted']:,}")
-    print(f"Existing jobs updated: {stats['updated']:,}")
-    print(f"Total jobs stored: {stats['inserted'] + stats['updated']:,}\n")
-
-    print("Keyword matching:")
-    print(f"  Configured keywords: {', '.join(include_keywords) if include_keywords else '(none)'}")
-    print(f"  Keyword matches: {len(keyword_match_jobs):,}\n")
-
-    print("Deterministic filtering:")
-    print(f"  Passed: {len(passed_jobs):,}")
-    print(f"  Rejected: {len(rejected_jobs):,}")
-
-    if rejection_reasons:
-        print("\nTop rejection reasons:")
-        for reason, count in rejection_reasons.most_common(5):
-            print(f"  - {reason}: {count:,}")
-
-    print("\nExports:")
-    print(f"  - {latest_snapshot_json.relative_to(root)}")
-    print(f"  - {all_jobs_path.relative_to(root)}")
-    print(f"  - {keyword_matches_path.relative_to(root)}")
-    print(f"  - {shortlist_path.relative_to(root)}")
-    print(f"  - {rejected_path.relative_to(root)}")
-
-    print("\n" + "=" * 70)
-    print("Run complete. Review exports above for next steps.")
-    print("=" * 70 + "\n")
+    print_summary(
+        root,
+        source_label="jsgurujobs.com",
+        collected_label="Jobs collected",
+        collected=len(normalized_jobs),
+        stats=stats,
+        include_keywords=include_keywords,
+        keyword_matches=len(keyword_match_jobs),
+        passed_jobs=passed_jobs,
+        rejected_jobs=rejected_jobs,
+        rejection_reasons=rejection_reasons,
+        export_paths=[
+            latest_snapshot_json, all_jobs_path, keyword_matches_path,
+            shortlist_path, rejected_path,
+        ],
+    )
 
     return 0
 

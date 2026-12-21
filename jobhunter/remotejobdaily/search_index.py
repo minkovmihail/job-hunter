@@ -172,9 +172,3 @@ def matching_job_keys(
             if url:
                 urls.add(url)
     return ids, urls
-
-
-def matching_posting_ids(jobs: list[dict[str, Any]], queries: list[str], shard_dir: Path) -> set[str]:
-    """Backward-compatible ID-only helper; prefer matching_job_keys."""
-    ids, _urls = matching_job_keys(jobs, queries, shard_dir)
-    return ids

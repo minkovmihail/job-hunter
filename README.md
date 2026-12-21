@@ -405,6 +405,7 @@ job-hunter/
 │   │   ├── http.py             # Fetch primitive: retries, throttle, decoding
 │   │   ├── json_io.py          # Atomic JSON write, load, timestamps, hashing
 │   │   ├── jobs.py             # Stable job identifier (job_key)
+│   │   ├── pipeline.py         # Collector scaffolding: run wrapper, config, export, summary
 │   │   └── storage.py          # Deterministic evaluation, SQLite, export
 │   ├── remotejobdaily/         # RemoteJobDaily library (source, search index)
 │   │   ├── source.py               # Fetch and normalize

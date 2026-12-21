@@ -22,7 +22,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -52,7 +52,6 @@ from jobhunter.collectors.jsgurujobs.parser import (
     parse_detail,
     parse_listing,
     parse_relative_age_days,
-    relative_age_cutoff,
 )
 
 NOW = datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc)
@@ -236,9 +235,6 @@ class TestParseRelativeAge(unittest.TestCase):
         self.assertIsNone(parse_relative_age_days("", NOW))
         self.assertIsNone(parse_relative_age_days("yesterday-ish", NOW))
         self.assertIsNone(parse_relative_age_days("December 20, 2026", NOW))
-
-    def test_relative_age_cutoff(self):
-        self.assertEqual(relative_age_cutoff(NOW, 2.0), NOW - timedelta(days=2.0))
 
 
 class TestParseDetail(unittest.TestCase):

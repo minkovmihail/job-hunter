@@ -151,6 +151,14 @@ class AIError(Exception):
     pass
 
 
+def _string_list(raw: dict[str, Any], key: str) -> list[str]:
+    """String list field from a parsed response; missing/None becomes []."""
+    value = raw.get(key) or []
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise ValueError(f"{key} must be a list of strings")
+    return value
+
+
 class AIClient:
     """Minimal OpenAI-compatible chat client using stdlib urllib.
 
@@ -233,17 +241,8 @@ def validate_ai_response(raw: Any, description_text: str) -> dict[str, Any]:
         if t not in restriction_types:
             restriction_types.append(t)
 
-    restricted_locations = raw.get("restricted_locations") or []
-    if not isinstance(restricted_locations, list) or not all(
-        isinstance(x, str) for x in restricted_locations
-    ):
-        raise ValueError("restricted_locations must be a list of strings")
-
-    allowed_locations = raw.get("allowed_locations") or []
-    if not isinstance(allowed_locations, list) or not all(
-        isinstance(x, str) for x in allowed_locations
-    ):
-        raise ValueError("allowed_locations must be a list of strings")
+    restricted_locations = _string_list(raw, "restricted_locations")
+    allowed_locations = _string_list(raw, "allowed_locations")
 
     reasoning = raw.get("reasoning")
     if not isinstance(reasoning, str):

@@ -447,18 +447,6 @@ class TestStorage(unittest.TestCase):
 class TestJSONExport(unittest.TestCase):
     """Test JSON export functionality."""
 
-    def test_write_json_atomic(self):
-        """Test atomic JSON write."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            test_path = Path(tmpdir) / "test.json"
-            payload = {"test": "data", "count": 42}
-            
-            write_json(test_path, payload)
-            
-            self.assertTrue(test_path.exists())
-            loaded = json.loads(test_path.read_text(encoding="utf-8"))
-            self.assertEqual(loaded, payload)
-
     def test_write_json_creates_directories(self):
         """Test that write_json creates parent directories."""
         with tempfile.TemporaryDirectory() as tmpdir:

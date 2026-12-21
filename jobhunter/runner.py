@@ -120,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
                 if code != 0:
                     exit_code = 1
     except KeyboardInterrupt:
+        # Covers Ctrl+C landing outside the inner handler (e.g. during the
+        # banner prints above); the per-collector handler never sees it.
         print("\nInterrupted by user.", file=sys.stderr)
         return 130
 
