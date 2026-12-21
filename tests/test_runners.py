@@ -1,6 +1,7 @@
 """
-Tests for the generic collector runner (scripts/update_jobs.py) and the
-collector module contract (scripts/collectors/__init__.py).
+Tests for the generic collector runner (jobhunter.runner, exposed through
+scripts/update_jobs.py) and the collector module contract
+(jobhunter/collectors/__init__.py).
 
 Covers:
 - Discovery of the remotejobdaily collector
@@ -10,7 +11,6 @@ Covers:
 - A fake collector in a temp directory (contract respected end to end)
 """
 import io
-import sys
 import tempfile
 import types
 import unittest
@@ -18,13 +18,9 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS_DIR = ROOT / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-
-import update_jobs
-from collectors import (
+import jobhunter.runner as update_jobs
+from jobhunter import collectors as collectors_pkg
+from jobhunter.collectors import (
     CollectorError,
     discover_collectors,
     load_collector,
@@ -162,8 +158,6 @@ class TestFakeCollectorInTempDir(unittest.TestCase):
     """A fake collector placed in a temp collectors dir is discovered and run."""
 
     def test_temp_collector_discovered_and_run(self):
-        import collectors as collectors_pkg
-
         with tempfile.TemporaryDirectory() as tmp:
             collectors_dir = Path(tmp) / "collectors"
             fake_dir = collectors_dir / "fakeboard"

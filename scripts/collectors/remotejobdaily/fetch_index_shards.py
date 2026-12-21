@@ -3,12 +3,15 @@ from __future__ import annotations
 import argparse, sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import _collector_paths  # registers ROOT/src on sys.path
-from _collector_paths import ROOT
+from jobhunter.remotejobdaily.source import fetch_text
+from jobhunter.remotejobdaily.search_index import query_tokens, shard_name
+from jobhunter.root import RootError, require_root
 
-from remotejobdaily.source import fetch_text
-from remotejobdaily.search_index import query_tokens, shard_name
+try:
+    ROOT = require_root()
+except RootError as exc:
+    print(f"ERROR: {exc}", file=sys.stderr)
+    raise SystemExit(1)
 
 p = argparse.ArgumentParser(description="Download RemoteJobDaily search-index shards for query terms")
 p.add_argument("query", help="Search query whose word-index shards should be downloaded")

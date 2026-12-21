@@ -1,24 +1,36 @@
-"""Collector discovery, contract, and runner utilities for update_jobs.py.
+"""Collector discovery, contract, and runner utilities.
 
-A collector lives in ``scripts/collectors/<name>/`` and must provide a
-``collector.py`` module that exposes:
+A collector lives in ``jobhunter/collectors/<name>/`` and must provide a
+collector.py module that exposes:
 
 - ``NAME``: str, the collector's name (must match its folder name)
 - ``run() -> int``: entry point returning an exit code (0 = success)
 
 The module contract is intentionally minimal so future collectors (other job
 boards) can be added without touching the runner.
+
+Collectors are loaded as real submodules of this package
+(``jobhunter.collectors.<name>.collector``) via importlib.import_module, so
+their internal imports are always package-relative and never rely on
+sys.path manipulation.
+
+The one documented exception is ``COLLECTORS_DIR``: it may be repointed at a
+different directory (the test suite does this with a temp directory to prove
+out-of-tree collectors work). In that case the collector module is loaded
+with importlib.util.spec_from_file_location and a synthetic module name
+(``jobhunter_collectors.<name>``) that never exists on the path, so the
+collector's own ``jobhunter.*`` imports still resolve through the installed
+package.
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import sys
 from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
 
-SCRIPTS_DIR = Path(__file__).resolve().parents[1]
-ROOT = SCRIPTS_DIR.parent
 COLLECTORS_DIR = Path(__file__).resolve().parent
 
 
@@ -33,7 +45,7 @@ class CollectorError(Exception):
 
 
 def discover_collectors() -> list[CollectorInfo]:
-    """Return all collectors under scripts/collectors/<name>/ (sorted)."""
+    """Return all collectors under jobhunter/collectors/<name>/ (sorted)."""
     if not COLLECTORS_DIR.is_dir():
         return []
     return [
@@ -44,7 +56,7 @@ def discover_collectors() -> list[CollectorInfo]:
 
 
 def load_collector(name: str) -> ModuleType:
-    """Import scripts/collectors/<name>/collector.py and validate the contract."""
+    """Import the named collector's collector.py and validate the contract."""
     known = {info.name for info in discover_collectors()}
     if name not in known:
         found = ", ".join(sorted(known)) if known else "(none)"
@@ -52,24 +64,30 @@ def load_collector(name: str) -> ModuleType:
             f"Unknown collector '{name}'. Available collectors: {found}"
         )
 
-    collector_path = COLLECTORS_DIR / name / "collector.py"
-    spec = importlib.util.spec_from_file_location(
-        f"job_hunter_collectors.{name}", collector_path
-    )
-    if spec is None or spec.loader is None:
-        raise CollectorError(f"Cannot load collector module: {collector_path}")
-
-    module = importlib.util.module_from_spec(spec)
-    # Register before exec so self-references / dataclasses work, and remove
-    # on failure so a retry re-executes cleanly.
-    sys.modules[spec.name] = module
+    # Fast path: collectors inside this package are loaded as real submodules
+    # so their relative imports can never shadow global names.
     try:
-        spec.loader.exec_module(module)
-    except Exception:
-        sys.modules.pop(spec.name, None)
-        raise
+        module = importlib.import_module(f"{__name__}.{name}.collector")
+    except (ImportError, ModuleNotFoundError) as exc:
+        # Fallback (e.g. COLLECTORS_DIR repointed at a temp directory): load
+        # the module from its file under a synthetic name that does not exist
+        # on the import path, so the collector's own jobhunter.* imports
+        # still resolve through the installed package.
+        info = next(i for i in discover_collectors() if i.name == name)
+        module = _load_module_from_file(info.path / "collector.py", name)
 
     validate_collector_module(module, expected_name=name)
+    return module
+
+
+def _load_module_from_file(path: Path, name: str) -> ModuleType:
+    """Load a module from an arbitrary file path without touching sys.path."""
+    module_name = f"jobhunter_collectors.{name}"
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise CollectorError(f"Cannot load collector module from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
     return module
 
 

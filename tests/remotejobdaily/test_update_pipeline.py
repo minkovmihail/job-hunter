@@ -14,24 +14,22 @@ Covers:
 - File preservation on failures
 """
 import json
-import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch, MagicMock
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
-
-from remotejobdaily.source import extract_dataset, normalize_job, write_json
-from remotejobdaily.pipeline import ingest, evaluate, dedup_key, connect
-from remotejobdaily.search_index import (
+from jobhunter.remotejobdaily.source import extract_dataset, normalize_job, write_json
+from jobhunter.remotejobdaily.pipeline import ingest, evaluate, dedup_key, connect
+from jobhunter.remotejobdaily.search_index import (
     query_tokens,
     hits_for_prefix,
     decode_delta_base36,
     matching_job_keys,
 )
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class TestJobExtraction(unittest.TestCase):
@@ -211,7 +209,7 @@ class TestSearchIndex(unittest.TestCase):
         # "advanced" does NOT start with "angular", so its IDs should not match
         self.assertNotIn(13, hits)
 
-    @patch("remotejobdaily.search_index.ensure_query_shards")
+    @patch("jobhunter.remotejobdaily.search_index.ensure_query_shards")
     def test_matching_job_keys(self, mock_ensure):
         """Test keyword matching by posting ID and URL."""
         mock_ensure.return_value = None

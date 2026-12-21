@@ -1,4 +1,4 @@
-"""Tests for src.evalpipeline.downloader: retry policy, error classification,
+"""Tests for jobhunter.evalpipeline.downloader: retry policy, error classification,
 download diagnostics, download phase and caching.
 
 Mirrors the original test classes TestRetryAndClassification,
@@ -32,7 +32,7 @@ from evalpipeline_support import (
     sha256_text,
 )
 
-from src.evalpipeline import downloader
+from jobhunter.evalpipeline import downloader
 
 
 class TestRetryAndClassification(unittest.TestCase):

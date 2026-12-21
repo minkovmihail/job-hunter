@@ -25,9 +25,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
 
-from remotejobdaily.search_index import (
+from jobhunter.remotejobdaily.search_index import (
     decode_delta_base36,
     fold,
     hits_for_prefix,
@@ -36,7 +35,7 @@ from remotejobdaily.search_index import (
     search_jobs,
     shard_name,
 )
-from remotejobdaily.source import load_snapshot
+from jobhunter.remotejobdaily.source import load_snapshot
 
 SHARD_DIR = ROOT / "data/raw/remotejobdaily/shards"
 SNAPSHOT = ROOT / "data/raw/remotejobdaily/jobs_snapshot.html"

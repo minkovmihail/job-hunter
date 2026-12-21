@@ -1,4 +1,4 @@
-"""Tests for src.evalpipeline.utils: shortlist reading, JSON I/O, job keys."""
+"""Tests for jobhunter.evalpipeline.utils: shortlist reading, JSON I/O, job keys."""
 import json
 import tempfile
 import unittest
@@ -6,7 +6,7 @@ from pathlib import Path
 
 from evalpipeline_support import make_job
 
-from src.evalpipeline import utils
+from jobhunter.evalpipeline import utils
 
 
 class TestShortlistReading(unittest.TestCase):

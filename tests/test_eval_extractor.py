@@ -1,9 +1,9 @@
-"""Tests for src.evalpipeline.extractor: description extraction."""
+"""Tests for jobhunter.evalpipeline.extractor: description extraction."""
 import unittest
 
 from evalpipeline_support import SAMPLE_HTML
 
-from src.evalpipeline import extractor
+from jobhunter.evalpipeline import extractor
 
 
 class TestDescriptionExtraction(unittest.TestCase):

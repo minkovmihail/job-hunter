@@ -1,4 +1,4 @@
-"""Tests for src.evalpipeline.config: configuration hash, AI config resolution.
+"""Tests for jobhunter.evalpipeline.config: configuration hash, AI config resolution.
 
 Mirrors the original test classes TestConfigurationHash and
 TestAIConfigResolution.
@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from evalpipeline_support import ROOT
 
-from src.evalpipeline import config
+from jobhunter.evalpipeline import config
 
 
 class TestConfigurationHash(unittest.TestCase):

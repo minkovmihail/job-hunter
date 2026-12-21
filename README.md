@@ -5,16 +5,40 @@ A manually-executed pipeline to collect, normalize, search, filter, and export j
 ## Requirements
 
 - Python 3.10+
-- No third-party packages required
+- No third-party runtime dependencies (setuptools only for packaging)
+
+## Installation
+
+The `jobhunter` package must be installed (once) so imports work from any
+working directory:
+
+```bash
+pip install --user --break-system-packages -e .
+```
+
+The repo root (config/, data/) is provided at runtime via the
+`JOB_HUNTER_ROOT` environment variable — set it once in your shell profile:
+
+```bash
+export JOB_HUNTER_ROOT=/path/to/job-hunter
+```
 
 ## Quick Start
 
 ```bash
-# Run all collectors (currently: remotejobdaily)
-python3 scripts/update_jobs.py
+# Option A: wrapper scripts (recommended) — they set JOB_HUNTER_ROOT for you
+./run_update_jobs.sh                       # run all collectors
+./run_update_jobs.sh --collector remotejobdaily
+./run_evaluate_job_locations.sh            # stage 2
 
-# Run a single collector by name
-python3 scripts/update_jobs.py --collector remotejobdaily
+# Option B: scripts directly — export the repo root once per shell
+export JOB_HUNTER_ROOT=/path/to/job-hunter
+python3 scripts/update_jobs.py
+python3 scripts/evaluate_job_locations.py
+
+# Persist the env var so you don't have to export it every shell:
+echo 'export JOB_HUNTER_ROOT=/path/to/job-hunter' >> ~/.bashrc
+# Or use direnv: the repo ships a .envrc; run `direnv allow` once.
 
 # List available collectors
 python3 scripts/update_jobs.py --list
@@ -26,7 +50,7 @@ cat data/processed/shortlist.json | python3 -m json.tool
 ## Pipeline Steps
 
 `scripts/update_jobs.py` is a generic runner: it discovers collectors in
-`scripts/collectors/<name>/` and runs each one (or a single named collector
+`jobhunter/collectors/<name>/` and runs each one (or a single named collector
 via `--collector`). Each collector implements the module contract: a
 `collector.py` exposing `NAME` (str) and `run() -> int`.
 
@@ -312,7 +336,7 @@ suitability — those remain stage-1/filter concerns.
 python3 -m unittest discover -s tests -v
 ```
 
-All 198 tests should pass. No test makes real external HTTP or AI requests —
+All 215 tests should pass. No test makes real external HTTP or AI requests —
 all network and model interactions are mocked.
 
 ## Troubleshooting
@@ -322,7 +346,7 @@ all network and model interactions are mocked.
 The website structure changed. Check:
 - The page at https://remotejobdaily.com/jobs still loads
 - The embedded dataset is present in page source
-- Update the parser in `src/remotejobdaily/source.py` if needed
+- Update the parser in `jobhunter/remotejobdaily/source.py` if needed
 
 ### "Failed to download search-index shards"
 
@@ -349,26 +373,40 @@ Yes:
 
 ```
 job-hunter/
+├── pyproject.toml              # Packaging metadata (setuptools; stdlib-only deps)
+├── .envrc                      # direnv: exports JOB_HUNTER_ROOT automatically
+├── run_update_jobs.sh          # Wrapper: sets JOB_HUNTER_ROOT, runs scripts/update_jobs.py
+├── run_evaluate_job_locations.sh # Wrapper: sets JOB_HUNTER_ROOT, runs scripts/evaluate_job_locations.py
 ├── scripts/
-│   ├── update_jobs.py          # Generic collector runner (stage 1 entry point)
-│   ├── evaluate_job_locations.py # Stage 2: description download + AI location check
-│   ├── _collector_paths.py     # Shared sys.path helper for collector scripts
-│   └── collectors/             # Per-site data collectors
+│   ├── update_jobs.py          # Thin entry point for the collector runner
+│   ├── evaluate_job_locations.py # Thin entry point for stage 2
+│   └── collectors/             # Standalone per-site scripts (not part of the package)
 │       └── remotejobdaily/
-│           ├── collector.py             # Collector contract entry point (run() -> int)
 │           ├── collect_remotejobdaily.py # Collect and normalize jobs
 │           ├── fetch_index_shards.py     # Download search-index shards
 │           ├── filter_and_store.py       # Apply filters and store in SQLite
 │           ├── search_snapshot.py        # Test indexed search against a snapshot
 │           ├── validate_search.py        # Search parity validation vs site JS
 │           └── site_search_sim.js        # Node.js parity oracle for the site's search JS
-├── src/
-│   ├── remotejobdaily/
+├── jobhunter/                  # The installable package (import as jobhunter.*)
+│   ├── root.py                 # Repo-root resolution (JOB_HUNTER_ROOT env var)
+│   ├── runner.py               # Generic collector runner (main(argv) -> int)
+│   ├── collectors/             # Collector contract + discovery/loading
+│   │   ├── __init__.py         # discover/load/validate/run utilities
+│   │   ├── remotejobdaily/
+│   │   │   └── collector.py    # Collector contract entry point (run() -> int)
+│   │   └── jsgurujobs/
+│   │       ├── collector.py    # JSGuruJobs collector (fetch, parse, filter, export)
+│   │       ├── fetcher.py      # HTTP fetch + URL construction
+│   │       ├── parser.py       # Listing/detail parsing
+│   │       └── filters.py      # Keyword filtering on top of shared evaluate()
+│   ├── remotejobdaily/         # RemoteJobDaily library (source, search index, pipeline)
 │   │   ├── source.py               # Fetch and normalize
 │   │   ├── search_index.py         # Search-index implementation
 │   │   └── pipeline.py             # Storage and filtering
 │   └── evalpipeline/               # Stage 2: location-restriction evaluator package
 │       ├── __init__.py             # Package docstring + module map
+│       ├── cli.py                  # Stage-2 CLI (parse_args, main)
 │       ├── utils.py                # Shared helpers (JSON I/O, hashing, job keys)
 │       ├── config.py               # Location preferences + AI config (config/llm.json)
 │       ├── browser.py              # Optional headless-browser rendering fallback
@@ -382,6 +420,7 @@ job-hunter/
 │   └── llm.json                # Runtime LLM settings (endpoint, model, knobs) for stage 2
 ├── tests/
 │   ├── test_runners.py         # Collector runner / contract tests
+│   ├── test_no_path_mutation.py # Regression guard: imports never touch sys.path
 │   ├── evalpipeline_support.py # Shared helpers for stage 2 tests (mocked HTTP + AI)
 │   ├── test_eval_utils.py      # Stage 2: utils tests
 │   ├── test_eval_config.py     # Stage 2: config/hash tests
@@ -391,7 +430,7 @@ job-hunter/
 │   ├── test_eval_evaluate.py   # Stage 2: sequential evaluation + scenarios
 │   ├── test_eval_export.py     # Stage 2: export tests
 │   ├── test_eval_cli.py        # Stage 2: CLI argument tests
-│   └── site_remotejobdaily/    # RemoteJobDaily collector tests
+│   └── remotejobdaily/         # RemoteJobDaily collector tests
 │       ├── test_update_pipeline.py # Pipeline tests
 │       ├── test_pipeline.py        # Core pipeline tests
 │       ├── test_search_index.py    # Search-index tests
@@ -400,13 +439,12 @@ job-hunter/
 │   ├── raw/remotejobdaily/     # Raw snapshots and shards
 │   ├── processed/              # Exported JSON files
 │   └── jobs.sqlite3            # History database
-├── REFACTOR_NOTES.md           # Stage 2 refactor record (module map, smells, gates)
 └── README.md                   # This file
 ```
 
 ### Adding a New Collector
 
-Create `scripts/collectors/<name>/collector.py` exposing:
+Create `jobhunter/collectors/<name>/collector.py` exposing:
 
 - `NAME`: a string equal to the folder name
 - `run() -> int`: the collection pipeline, returning an exit code
@@ -422,7 +460,7 @@ This implementation:
 ✅ Applies all configured filters deterministically  
 ✅ Exports JSON with atomic writes  
 ✅ Tracks job history with deduplication  
-✅ Downloads job descriptions concurrently and evaluates location restrictions with the configured AI model (stage 2, refactored into `src/evalpipeline/` package)  
+✅ Downloads job descriptions concurrently and evaluates location restrictions with the configured AI model (stage 2, refactored into the `jobhunter.evalpipeline` package)
 
 This implementation does NOT:
 

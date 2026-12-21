@@ -1,11 +1,16 @@
 from __future__ import annotations
 import argparse, json, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import _collector_paths  # registers ROOT/src on sys.path
-from _collector_paths import ROOT
-from remotejobdaily.source import load_snapshot
-from remotejobdaily.search_index import search_jobs
+from jobhunter.remotejobdaily.source import load_snapshot
+from jobhunter.remotejobdaily.search_index import search_jobs
+from jobhunter.root import RootError, require_root
+
+try:
+    ROOT = require_root()
+except RootError as exc:
+    print(f"ERROR: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+
 p = argparse.ArgumentParser(description="Test RemoteJobDaily's indexed search against a snapshot")
 p.add_argument("query")
 p.add_argument("--html", type=Path, default=ROOT / "data/raw/remotejobdaily/jobs_snapshot.html")

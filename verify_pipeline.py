@@ -37,31 +37,35 @@ def main():
     
     # Check scripts
     print("Scripts:")
+    checks.append(check_file(ROOT / "run_update_jobs.sh", "Collector runner wrapper"))
+    checks.append(check_file(ROOT / "run_evaluate_job_locations.sh", "Location evaluator wrapper"))
     checks.append(check_file(ROOT / "scripts/update_jobs.py", "Collector runner"))
-    checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/collector.py", "RemoteJobDaily collector"))
+    checks.append(check_file(ROOT / "scripts/evaluate_job_locations.py", "Location evaluator CLI"))
     checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/collect_remotejobdaily.py", "RemoteJobDaily collect script"))
     checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/fetch_index_shards.py", "Shard fetch script"))
     checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/filter_and_store.py", "Filter and store script"))
     checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/search_snapshot.py", "Snapshot search script"))
     checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/validate_search.py", "Search validation"))
     checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/site_search_sim.js", "Site-JS parity simulator"))
-    
+
     # Check configuration
     print("\nConfiguration:")
     checks.append(check_file(ROOT / "config/filters.json", "Filter configuration"))
     checks.append(check_file(ROOT / "config/llm.json", "LLM runtime configuration"))
-    
+
     # Check source code
     print("\nSource Code:")
-    checks.append(check_file(ROOT / "src/remotejobdaily/source.py", "Data source"))
-    checks.append(check_file(ROOT / "src/remotejobdaily/search_index.py", "Search index"))
-    checks.append(check_file(ROOT / "src/remotejobdaily/pipeline.py", "Pipeline logic"))
-    
+    checks.append(check_file(ROOT / "jobhunter/remotejobdaily/source.py", "Data source"))
+    checks.append(check_file(ROOT / "jobhunter/remotejobdaily/search_index.py", "Search index"))
+    checks.append(check_file(ROOT / "jobhunter/remotejobdaily/pipeline.py", "Pipeline logic"))
+    checks.append(check_file(ROOT / "jobhunter/collectors/remotejobdaily/collector.py", "RemoteJobDaily collector"))
+    checks.append(check_file(ROOT / "jobhunter/evalpipeline/cli.py", "Stage-2 evaluator CLI"))
+
     # Check tests
     print("\nTests:")
-    checks.append(check_file(ROOT / "tests/site_remotejobdaily/test_update_pipeline.py", "Pipeline tests"))
-    checks.append(check_file(ROOT / "tests/site_remotejobdaily/test_search_index.py", "Search index tests"))
-    checks.append(check_file(ROOT / "tests/site_remotejobdaily/test_pipeline.py", "Pipeline tests"))
+    checks.append(check_file(ROOT / "tests/remotejobdaily/test_update_pipeline.py", "Pipeline tests"))
+    checks.append(check_file(ROOT / "tests/remotejobdaily/test_search_index.py", "Search index tests"))
+    checks.append(check_file(ROOT / "tests/remotejobdaily/test_pipeline.py", "Pipeline tests"))
     
     # Check data files
     print("\nData Files:")
@@ -90,7 +94,7 @@ def main():
         print("The complete manual job-update pipeline is working correctly!")
         print()
         print("To update jobs, run:")
-        print("  python3 scripts/update_jobs.py")
+        print("  ./run_update_jobs.sh")
         print()
         return 0
     else:

@@ -23,15 +23,9 @@
     },
     "ollama": {
       "models": {
-        "glm-4.7-flash:latest": {
+        "qwen3.5:4b": {
           "limit": {
-            "context": 32768,
-            "output": 16384
-          }
-        },
-        "qwen4:35b-a3b-q4_K_M": {
-          "limit": {
-            "context": 32768,
+            "context": 16384,
             "output": 16384
           }
         }

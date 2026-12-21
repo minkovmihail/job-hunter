@@ -48,36 +48,26 @@ import sys
 import traceback
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
-# Shared helper: registers the project root on sys.path (imports src/).
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import _collector_paths  # noqa: F401
-from _collector_paths import ROOT
+from jobhunter.remotejobdaily.pipeline import ingest
+from jobhunter.remotejobdaily.source import write_json
+from jobhunter.root import RootError, require_root
 
-from remotejobdaily.pipeline import ingest
-from remotejobdaily.source import write_json
-
-# Local modules. update_jobs.py loads collector.py via spec_from_file_location,
-# so add this package's directory to sys.path for sibling imports.
-_PKG_DIR = str(Path(__file__).resolve().parent)
-if _PKG_DIR not in sys.path:
-    sys.path.insert(0, _PKG_DIR)
-
-from fetcher import (  # noqa: E402
+# Sibling modules, imported relatively so they can never shadow global names.
+from .fetcher import (
     FetchError,
     build_detail_url,
     build_search_url,
     fetch_text,
     parse_total_results,
 )
-from parser import (  # noqa: E402
+from .parser import (
     parse_detail,
     parse_listing,
     parse_relative_age_days,
 )
-from filters import (  # noqa: E402
+from .filters import (
     evaluate_jsgurujobs,
     keyword_matches,
 )
@@ -216,6 +206,9 @@ def run() -> int:
     except KeyboardInterrupt:
         print("\n\nInterrupted by user.", file=sys.stderr)
         return 130
+    except RootError as exc:
+        print(f"\nERROR: {exc}", file=sys.stderr)
+        return 1
     except Exception as exc:
         print(f"\n\nFATAL ERROR: {exc}", file=sys.stderr)
         traceback.print_exc()
@@ -228,8 +221,10 @@ def run_pipeline() -> int:
     print("JOB HUNTER — JSGURUJOBS UPDATE PIPELINE")
     print("=" * 70)
 
+    root = require_root()
+
     # Load configuration
-    config_path = ROOT / "config" / "filters.json"
+    config_path = root / "config" / "filters.json"
     if not config_path.exists():
         print(f"ERROR: Config file not found: {config_path}", file=sys.stderr)
         return 1
@@ -242,9 +237,9 @@ def run_pipeline() -> int:
     ]
 
     # Paths
-    raw_dir = ROOT / "data" / "raw" / "jsgurujobs"
-    processed_dir = ROOT / "data" / "processed"
-    db_path = ROOT / "data" / "jobs.sqlite3"
+    raw_dir = root / "data" / "raw" / "jsgurujobs"
+    processed_dir = root / "data" / "processed"
+    db_path = root / "data" / "jobs.sqlite3"
 
     # Output files
     latest_snapshot_json = raw_dir / "latest.json"
@@ -395,7 +390,7 @@ def run_pipeline() -> int:
             "jobs": normalized_jobs,
         })
         temp_file.replace(all_jobs_path)
-        print_step("G", f"  ✓ {all_jobs_path.relative_to(ROOT)}")
+        print_step("G", f"  ✓ {all_jobs_path.relative_to(root)}")
 
         # Keyword matches
         temp_file = keyword_matches_path.with_suffix(".tmp")
@@ -407,7 +402,7 @@ def run_pipeline() -> int:
             "jobs": keyword_match_jobs,
         })
         temp_file.replace(keyword_matches_path)
-        print_step("G", f"  ✓ {keyword_matches_path.relative_to(ROOT)}")
+        print_step("G", f"  ✓ {keyword_matches_path.relative_to(root)}")
 
         # Shortlist (passed filters)
         temp_file = shortlist_path.with_suffix(".tmp")
@@ -418,7 +413,7 @@ def run_pipeline() -> int:
             "jobs": passed_jobs,
         })
         temp_file.replace(shortlist_path)
-        print_step("G", f"  ✓ {shortlist_path.relative_to(ROOT)}")
+        print_step("G", f"  ✓ {shortlist_path.relative_to(root)}")
 
         # Rejected jobs
         temp_file = rejected_path.with_suffix(".tmp")
@@ -429,7 +424,7 @@ def run_pipeline() -> int:
             "jobs": rejected_jobs,
         })
         temp_file.replace(rejected_path)
-        print_step("G", f"  ✓ {rejected_path.relative_to(ROOT)}")
+        print_step("G", f"  ✓ {rejected_path.relative_to(root)}")
 
     except Exception as exc:
         print_step("G", f"✗ Export failed: {exc}", file=sys.stderr)
@@ -464,11 +459,11 @@ def run_pipeline() -> int:
             print(f"  - {reason}: {count:,}")
 
     print("\nExports:")
-    print(f"  - {latest_snapshot_json.relative_to(ROOT)}")
-    print(f"  - {all_jobs_path.relative_to(ROOT)}")
-    print(f"  - {keyword_matches_path.relative_to(ROOT)}")
-    print(f"  - {shortlist_path.relative_to(ROOT)}")
-    print(f"  - {rejected_path.relative_to(ROOT)}")
+    print(f"  - {latest_snapshot_json.relative_to(root)}")
+    print(f"  - {all_jobs_path.relative_to(root)}")
+    print(f"  - {keyword_matches_path.relative_to(root)}")
+    print(f"  - {shortlist_path.relative_to(root)}")
+    print(f"  - {rejected_path.relative_to(root)}")
 
     print("\n" + "=" * 70)
     print("Run complete. Review exports above for next steps.")

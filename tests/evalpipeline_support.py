@@ -4,29 +4,25 @@ Mirrors the helpers that lived at the top of the original
 tests/test_evaluate_job_locations.py. All HTTP and AI interactions remain
 mocked; no real external requests are made.
 
-The package under test is imported the same way the thin CLI script imports
-it: the repo root goes on sys.path and the modules are reached as
-``src.evalpipeline.*`` (namespace packages; no src/__init__.py).
+The package under test is imported through the installed ``jobhunter``
+package: the modules are reached as ``jobhunter.evalpipeline.*``.
 """
-import sys
 import threading
 import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
 
-from src.evalpipeline import ai as ai_mod
-from src.evalpipeline import config as config_mod
-from src.evalpipeline import downloader
-from src.evalpipeline import evaluate as evaluate_mod
-from src.evalpipeline import export as export_mod
-from src.evalpipeline import extractor
-from src.evalpipeline import utils
-from src.evalpipeline.ai import AIError, AI_TIMEOUT, AIClient, extract_json_object, validate_ai_response
-from src.evalpipeline.browser import find_browser_binary, render_with_headless_browser
-from src.evalpipeline.config import (
+from jobhunter.evalpipeline import ai as ai_mod
+from jobhunter.evalpipeline import config as config_mod
+from jobhunter.evalpipeline import downloader
+from jobhunter.evalpipeline import evaluate as evaluate_mod
+from jobhunter.evalpipeline import export as export_mod
+from jobhunter.evalpipeline import extractor
+from jobhunter.evalpipeline import utils
+from jobhunter.evalpipeline.ai import AIError, AI_TIMEOUT, AIClient, extract_json_object, validate_ai_response
+from jobhunter.evalpipeline.browser import find_browser_binary, render_with_headless_browser
+from jobhunter.evalpipeline.config import (
     AIConfigError,
     AI_MAX_RETRIES,
     AI_MAX_TOKENS,
@@ -35,7 +31,7 @@ from src.evalpipeline.config import (
     preferences_explanation,
     resolve_ai_config,
 )
-from src.evalpipeline.downloader import (
+from jobhunter.evalpipeline.downloader import (
     MAX_RETRIES,
     PERMANENT_FAILURE_KINDS,
     RETRY_AFTER_CAP,
@@ -49,10 +45,10 @@ from src.evalpipeline.downloader import (
     download_url,
     phase_download,
 )
-from src.evalpipeline.evaluate import PROMPT_VERSION, evaluate_one, phase_evaluate
-from src.evalpipeline.export import export_decisions
-from src.evalpipeline.extractor import ExtractionError, extract_description
-from src.evalpipeline.utils import job_key, load_json, sha256_text, write_json_atomic
+from jobhunter.evalpipeline.evaluate import PROMPT_VERSION, evaluate_one, phase_evaluate
+from jobhunter.evalpipeline.export import export_decisions
+from jobhunter.evalpipeline.extractor import ExtractionError, extract_description
+from jobhunter.evalpipeline.utils import job_key, load_json, sha256_text, write_json_atomic
 
 
 # ---------------------------------------------------------------------------

@@ -26,30 +26,25 @@ import sys
 import traceback
 from collections import Counter
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
-# Shared helper: registers the project root on sys.path (imports src/).
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import _collector_paths  # noqa: F401
-from _collector_paths import ROOT
-
-from remotejobdaily.source import (
+from jobhunter.remotejobdaily.source import (
     fetch_text,
     extract_dataset,
     normalize_job,
     write_json,
     SOURCE_URL,
 )
-from remotejobdaily.search_index import (
+from jobhunter.remotejobdaily.search_index import (
     matching_job_keys,
     query_tokens,
     ensure_query_shards,
 )
-from remotejobdaily.pipeline import (
+from jobhunter.remotejobdaily.pipeline import (
     ingest,
     evaluate,
 )
+from jobhunter.root import RootError, require_root
 
 NAME = "remotejobdaily"
 
@@ -73,6 +68,9 @@ def run() -> int:
     except KeyboardInterrupt:
         print("\n\nInterrupted by user.", file=sys.stderr)
         return 130
+    except RootError as exc:
+        print(f"\nERROR: {exc}", file=sys.stderr)
+        return 1
     except Exception as exc:
         print(f"\n\nFATAL ERROR: {exc}", file=sys.stderr)
         traceback.print_exc()
@@ -85,8 +83,10 @@ def run_pipeline() -> int:
     print("JOB HUNTER — REMOTEJOBAILY UPDATE PIPELINE")
     print("=" * 70)
 
+    root = require_root()
+
     # Load configuration
-    config_path = ROOT / "config" / "filters.json"
+    config_path = root / "config" / "filters.json"
     if not config_path.exists():
         print(f"ERROR: Config file not found: {config_path}", file=sys.stderr)
         return 1
@@ -97,10 +97,10 @@ def run_pipeline() -> int:
     include_keywords = [str(x).strip() for x in config.get("include_keywords", []) if str(x).strip()]
     
     # Paths
-    raw_dir = ROOT / "data" / "raw" / "remotejobdaily"
+    raw_dir = root / "data" / "raw" / "remotejobdaily"
     shards_dir = raw_dir / "shards"
-    processed_dir = ROOT / "data" / "processed"
-    db_path = ROOT / "data" / "jobs.sqlite3"
+    processed_dir = root / "data" / "processed"
+    db_path = root / "data" / "jobs.sqlite3"
     
     # Output files
     latest_snapshot_html = raw_dir / "jobs_snapshot.html"
@@ -267,7 +267,7 @@ def run_pipeline() -> int:
             "jobs": normalized_jobs,
         })
         temp_file.replace(all_jobs_path)
-        print_step("G", f"  ✓ {all_jobs_path.relative_to(ROOT)}")
+        print_step("G", f"  ✓ {all_jobs_path.relative_to(root)}")
         
         # Keyword matches
         temp_file = keyword_matches_path.with_suffix(".tmp")
@@ -279,7 +279,7 @@ def run_pipeline() -> int:
             "jobs": keyword_match_jobs,
         })
         temp_file.replace(keyword_matches_path)
-        print_step("G", f"  ✓ {keyword_matches_path.relative_to(ROOT)}")
+        print_step("G", f"  ✓ {keyword_matches_path.relative_to(root)}")
         
         # Shortlist (passed filters)
         temp_file = shortlist_path.with_suffix(".tmp")
@@ -290,7 +290,7 @@ def run_pipeline() -> int:
             "jobs": passed_jobs,
         })
         temp_file.replace(shortlist_path)
-        print_step("G", f"  ✓ {shortlist_path.relative_to(ROOT)}")
+        print_step("G", f"  ✓ {shortlist_path.relative_to(root)}")
         
         # Rejected jobs
         temp_file = rejected_path.with_suffix(".tmp")
@@ -301,7 +301,7 @@ def run_pipeline() -> int:
             "jobs": rejected_jobs,
         })
         temp_file.replace(rejected_path)
-        print_step("G", f"  ✓ {rejected_path.relative_to(ROOT)}")
+        print_step("G", f"  ✓ {rejected_path.relative_to(root)}")
         
     except Exception as exc:
         print_step("G", f"✗ Export failed: {exc}", file=sys.stderr)
@@ -336,11 +336,11 @@ def run_pipeline() -> int:
             print(f"  - {reason}: {count:,}")
     
     print("\nExports:")
-    print(f"  - {latest_snapshot_json.relative_to(ROOT)}")
-    print(f"  - {all_jobs_path.relative_to(ROOT)}")
-    print(f"  - {keyword_matches_path.relative_to(ROOT)}")
-    print(f"  - {shortlist_path.relative_to(ROOT)}")
-    print(f"  - {rejected_path.relative_to(ROOT)}")
+    print(f"  - {latest_snapshot_json.relative_to(root)}")
+    print(f"  - {all_jobs_path.relative_to(root)}")
+    print(f"  - {keyword_matches_path.relative_to(root)}")
+    print(f"  - {shortlist_path.relative_to(root)}")
+    print(f"  - {rejected_path.relative_to(root)}")
     
     print("\n" + "=" * 70)
     print("Run complete. Review exports above for next steps.")

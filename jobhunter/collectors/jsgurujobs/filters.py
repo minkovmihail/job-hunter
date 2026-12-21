@@ -35,7 +35,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from remotejobdaily.pipeline import evaluate as _shared_evaluate
+from jobhunter.remotejobdaily.pipeline import evaluate as _shared_evaluate
 
 
 def keyword_matches(job: dict[str, Any], keywords: list[str]) -> bool:

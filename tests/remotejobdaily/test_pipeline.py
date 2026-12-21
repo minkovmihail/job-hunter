@@ -1,8 +1,8 @@
-import json, tempfile, unittest, sys
+import json, tempfile, unittest
 from datetime import datetime, timezone
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[2]; sys.path.insert(0,str(ROOT/'src'))
-from remotejobdaily.pipeline import evaluate,ingest,export_shortlist
+
+from jobhunter.remotejobdaily.pipeline import evaluate, ingest, export_shortlist
 class PipelineTests(unittest.TestCase):
  def setUp(self):
   self.now=datetime(2026,12,17,12,tzinfo=timezone.utc)

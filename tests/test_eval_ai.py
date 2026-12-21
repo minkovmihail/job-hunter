@@ -1,11 +1,11 @@
-"""Tests for src.evalpipeline.ai: prompt building, JSON extraction and
+"""Tests for jobhunter.evalpipeline.ai: prompt building, JSON extraction and
 structured response validation.
 
 Mirrors the original test class TestAIResponseValidation.
 """
 import unittest
 
-from src.evalpipeline import ai
+from jobhunter.evalpipeline import ai
 
 
 class TestAIResponseValidation(unittest.TestCase):

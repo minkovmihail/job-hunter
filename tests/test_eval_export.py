@@ -1,4 +1,4 @@
-"""Tests for src.evalpipeline.export: approved/rejected/review JSON export."""
+"""Tests for jobhunter.evalpipeline.export: approved/rejected/review JSON export."""
 import json
 import tempfile
 import unittest

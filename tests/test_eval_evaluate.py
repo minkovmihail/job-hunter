@@ -1,4 +1,4 @@
-"""Tests for src.evalpipeline.evaluate: sequential AI evaluation, caching,
+"""Tests for jobhunter.evalpipeline.evaluate: sequential AI evaluation, caching,
 restriction scenarios.
 
 Mirrors the original test classes TestSequentialEvaluation and

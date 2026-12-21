@@ -19,12 +19,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import _collector_paths  # registers ROOT/src on sys.path
-from _collector_paths import ROOT
+from jobhunter.remotejobdaily.source import load_snapshot
+from jobhunter.remotejobdaily.search_index import search_jobs
+from jobhunter.root import RootError, require_root
 
-from remotejobdaily.source import load_snapshot
-from remotejobdaily.search_index import search_jobs
+try:
+    ROOT = require_root()
+except RootError as exc:
+    print(f"ERROR: {exc}", file=sys.stderr)
+    raise SystemExit(1)
 
 SIMULATOR = Path(__file__).resolve().parent / "site_search_sim.js"
 

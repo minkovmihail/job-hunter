@@ -1,9 +1,9 @@
 import unittest
-import sys
 from pathlib import Path
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
-from remotejobdaily.search_index import decode_delta_base36, matching_job_keys
+
+from jobhunter.remotejobdaily.search_index import decode_delta_base36, matching_job_keys
 
 class SearchIndexTests(unittest.TestCase):
     def test_base36_delta_decode(self):

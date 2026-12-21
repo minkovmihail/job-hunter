@@ -1,27 +1,26 @@
-"""Tests for the thin CLI entry point scripts/evaluate_job_locations.py.
+"""Tests for the stage-2 CLI (jobhunter.evalpipeline.cli, exposed through
+scripts/evaluate_job_locations.py).
 
-Mirrors the original test class TestCommandLine. The script file is loaded
-directly (importlib) so parse_args stays reachable without running main().
+Mirrors the original test class TestCommandLine. The CLI module is imported
+through the installed jobhunter package so parse_args stays reachable
+without running main().
+
+JOB_HUNTER_ROOT must be set (parse_args resolves the default input/output
+paths from it); it points at the repo root in these tests.
 """
-import importlib.util
-import sys
+import os
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+os.environ["JOB_HUNTER_ROOT"] = str(ROOT)
 
-_SPEC = importlib.util.spec_from_file_location(
-    "evaluate_job_locations", ROOT / "scripts" / "evaluate_job_locations.py"
-)
-elj = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(elj)
+from jobhunter.evalpipeline.cli import parse_args
 
 
 class TestCommandLine(unittest.TestCase):
     def test_defaults(self):
-        args = elj.parse_args([])
+        args = parse_args([])
         self.assertEqual(args.workers, 8)
         self.assertFalse(args.refresh)
         self.assertFalse(args.skip_download)
@@ -29,9 +28,9 @@ class TestCommandLine(unittest.TestCase):
         self.assertTrue(args.input.endswith("shortlist.json"))
 
     def test_overrides(self):
-        args = elj.parse_args(["--workers", "12", "--refresh", "--skip-download",
-                               "--reevaluate", "--input", "/tmp/in.json",
-                               "--output-dir", "/tmp/out"])
+        args = parse_args(["--workers", "12", "--refresh", "--skip-download",
+                           "--reevaluate", "--input", "/tmp/in.json",
+                           "--output-dir", "/tmp/out"])
         self.assertEqual(args.workers, 12)
         self.assertTrue(args.refresh)
         self.assertTrue(args.skip_download)
