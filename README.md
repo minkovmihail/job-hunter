@@ -434,7 +434,9 @@ job-hunter/
 │   ├── test_eval_evaluate.py   # Stage 2: sequential evaluation + scenarios
 │   ├── test_eval_export.py     # Stage 2: export tests
 │   ├── test_eval_cli.py        # Stage 2: CLI argument tests
-│   └── remotejobdaily/         # RemoteJobDaily collector tests
+│   ├── jsgurujobs/             # JSGuruJobs collector tests
+│   │   └── test_jsgurujobs.py  # Parser/filters/pagination/end-to-end tests
+│   ├── remotejobdaily/         # RemoteJobDaily collector tests
 │       ├── test_update_pipeline.py # Pipeline tests
 │       ├── test_pipeline.py        # Core pipeline tests
 │       ├── test_search_index.py    # Search-index tests
