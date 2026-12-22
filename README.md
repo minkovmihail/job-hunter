@@ -57,7 +57,7 @@ via `--collector`). Each collector implements the module contract: a
 The remotejobdaily collector executes 8 steps in order:
 
 1. **Fetch** — Download latest jobs from RemoteJobDaily
-2. **Refresh shards** — Download search-index shards for keyword matching
+2. **Refresh shards** — Download search-index shards for keyword matching (re-downloaded on every run; the site's index grows as new jobs are posted, so a stale cache would silently drop matches for new jobs)
 3. **Normalize** — Convert source data to consistent fields
 4. **Keyword match** — Apply keyword matching using RemoteJobDaily's search index
 5. **Filter** — Apply all deterministic filters from config

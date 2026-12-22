@@ -130,13 +130,20 @@ def search_jobs(dataset: dict[str, Any], shard_dir: Path, query: str) -> list[di
     return result
 
 
-def ensure_query_shards(query: str, shard_dir: Path) -> None:
-    """Download any missing RemoteJobDaily index shards needed by query."""
+def ensure_query_shards(query: str, shard_dir: Path, refresh: bool = False) -> None:
+    """Download RemoteJobDaily index shards needed by query.
+
+    With ``refresh=False`` (default), only missing shards are downloaded and
+    existing cached files are validated and reused. With ``refresh=True``,
+    every needed shard is re-downloaded and overwritten, ignoring any cached
+    copy — the collectors use this so a run never matches against a stale
+    word index (the site's index grows as new jobs are posted).
+    """
     shard_dir.mkdir(parents=True, exist_ok=True)
     names = sorted({shard_name(token) for token in query_tokens(query) if len(token) >= 2})
     for name in names:
         path = shard_dir / f"{name}.json"
-        if path.exists():
+        if not refresh and path.exists():
             # Validate cached files before trusting them.
             load_shard(path)
             continue
@@ -145,16 +152,23 @@ def ensure_query_shards(query: str, shard_dir: Path) -> None:
         value = json.loads(body)
         if not isinstance(value, dict):
             raise ValueError(f"Expected JSON object from index shard: {url}")
-        path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+        # Atomic write: a failed/partial download never corrupts a shard.
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+        temp.replace(path)
 
 def matching_job_keys(
-    jobs: list[dict[str, Any]], queries: list[str], shard_dir: Path
+    jobs: list[dict[str, Any]], queries: list[str], shard_dir: Path,
+    refresh: bool = False,
 ) -> tuple[set[str], set[str]]:
     """Return source posting IDs and URLs for jobs matching any include query.
 
     URLs are essential because some current RemoteJobDaily records no longer
     expose the numeric ``n`` posting ID. Each configured query is ANDed across
     its tokens; the configured query list is ORed.
+
+    ``refresh`` is forwarded to :func:`ensure_query_shards`: True re-downloads
+    every shard (ignoring the cache), False reuses cached shards.
     """
     ids: set[str] = set()
     urls: set[str] = set()
@@ -163,7 +177,7 @@ def matching_job_keys(
     for query in queries:
         if not query_tokens(query):
             continue
-        ensure_query_shards(query, shard_dir)
+        ensure_query_shards(query, shard_dir, refresh=refresh)
         for raw_job in search_jobs(dataset, shard_dir, query):
             posting_id = raw_job.get("n")
             url = str(raw_job.get("u") or "").strip().rstrip("/")

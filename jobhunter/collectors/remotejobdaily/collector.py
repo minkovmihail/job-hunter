@@ -9,7 +9,7 @@ Implements the collector module contract used by scripts/update_jobs.py:
 
 Pipeline steps (A–H):
 - A. Fetch latest job data from the site
-- B. Refresh search-index shards for configured keywords
+- B. Refresh search-index shards for configured keywords (always re-downloaded)
 - C. Apply keyword matching
 - E. Apply deterministic filters
 - F. Deduplicate and update SQLite storage
@@ -143,7 +143,10 @@ def run_pipeline() -> int:
                 tokens = query_tokens(query)
                 if not tokens:
                     continue
-                ensure_query_shards(query, shards_dir)
+                # Always re-download shards: the site's word index grows with
+                # every new posting, and a stale cache would silently drop
+                # keyword matches for new jobs (old runs must never leak in).
+                ensure_query_shards(query, shards_dir, refresh=True)
 
             print_step("B", f"✓ Search-index shards ready for {len(include_keywords)} keyword(s)")
         except Exception as exc:
@@ -163,7 +166,9 @@ def run_pipeline() -> int:
 
     if include_keywords:
         try:
-            index_ids, index_urls = matching_job_keys(normalized_jobs, include_keywords, shards_dir)
+            index_ids, index_urls = matching_job_keys(
+                normalized_jobs, include_keywords, shards_dir, refresh=True
+            )
             print_step("C", f"✓ Found {len(index_ids)} posting IDs and {len(index_urls)} URLs matching keywords")
 
             # Identify keyword-matched jobs
