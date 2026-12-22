@@ -503,6 +503,7 @@ class TestCaching(unittest.TestCase):
         job = make_job("1")
         existing = {
             "id:1": {**job, "download_status": "success",
+                     "download_cache_version": downloader.DOWNLOAD_CACHE_VERSION,
                      "description_text": "old description text here",
                      "content_hash": "abc", "http_status": 200,
                      "final_url": job["url"], "extraction_method": "container",
@@ -518,6 +519,22 @@ class TestCaching(unittest.TestCase):
             merged = self._run_phase([job], existing, tmp, opener=opener)
         self.assertEqual(merged["id:1"]["download_status"], "cached")
         self.assertEqual(calls, [])  # no download happened
+
+    def test_stale_cache_version_forces_redownload(self):
+        """Cache entries from an older downloader version (e.g. before the
+        embed-shell guard) are not reused: they are re-downloaded."""
+        job = make_job("1")
+        existing = {
+            "id:1": {**job, "download_status": "success",
+                     "description_text": "old shell text",
+                     "content_hash": "abc"},  # no download_cache_version
+        }
+        opener = make_opener({"https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode())})
+        with tempfile.TemporaryDirectory() as tmp:
+            merged = self._run_phase([job], existing, tmp, opener=opener)
+        self.assertEqual(merged["id:1"]["download_status"], "success")
+        self.assertIn("reside in the United States",
+                      merged["id:1"]["description_text"])
 
     def test_no_cache_when_url_changed(self):
         job = make_job("1")
@@ -547,6 +564,7 @@ class TestCaching(unittest.TestCase):
         job = make_job("1")
         existing = {
             "id:1": {**job, "download_status": "success",
+                     "download_cache_version": downloader.DOWNLOAD_CACHE_VERSION,
                      "description_text": "previous good description text",
                      "content_hash": "abc", "final_url": job["url"]},
         }

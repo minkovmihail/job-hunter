@@ -23,7 +23,10 @@ from jobhunter.common.json_io import load_json, now_iso, write_json
 
 from .config import AI_MAX_RETRIES
 
-PROMPT_VERSION = "loc-eval-v1"
+# Prompt version: cache invalidation for evaluations. v2: citizenship /
+# security-clearance requirements explicitly classified as work_authorization
+# restrictions, and the extractor gained embed-shell recovery.
+PROMPT_VERSION = "loc-eval-v2"
 
 
 def load_cached_evaluations(path: Path) -> dict[str, dict[str, Any]]:

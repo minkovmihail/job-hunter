@@ -30,12 +30,14 @@ from jobhunter.common.jobs import job_key
 from jobhunter.common.json_io import now_iso, sha256_text, write_json
 
 from .browser import BROWSER_RENDER_ENABLED, render_with_headless_browser
+from .completeness import extraction_suspicion
 from .extractor import (
     MIN_DESCRIPTION_CHARS,
     ExtractionError,
     _looks_like_page_chrome,
     extract_description,
 )
+from .recovery import recover_description
 
 ERROR_KIND_DESCRIPTIONS = {
     "invalid_url": "URL is not http(s)",
@@ -53,8 +55,23 @@ ERROR_KIND_DESCRIPTIONS = {
     "javascript_required": "page content is rendered by JavaScript",
     "missing_description": "page loaded but no job description found",
     "too_short": "extracted description below minimum length",
+    "embed_shell_unrecovered": (
+        "page appears to be an ATS embed shell; description could not be "
+        "recovered (manual review recommended)"
+    ),
     "unknown": "unclassified failure",
 }
+
+# Bumped whenever the download/extraction behaviour changes in a way that
+# makes previously cached records unreliable (e.g. the embed-shell guard).
+# Cache entries without a matching version are re-downloaded.
+DOWNLOAD_CACHE_VERSION = 2
+
+
+def _cache_version_ok(rec: dict[str, Any]) -> bool:
+    """Cache entries from older downloader versions are not trusted (their
+    extraction may predate the embed-shell guard)."""
+    return rec.get("download_cache_version") == DOWNLOAD_CACHE_VERSION
 
 
 def _legacy_error_message(exc: FetchError) -> str:
@@ -138,6 +155,7 @@ def download_job(job: dict[str, Any], throttle: DomainThrottle,
     `download_error`."""
     record: dict[str, Any] = dict(job)
     record["download_status"] = "failed"
+    record["download_cache_version"] = DOWNLOAD_CACHE_VERSION
     record["http_status"] = None
     record["extraction_method"] = None
     record["download_error"] = None
@@ -222,7 +240,85 @@ def download_job(job: dict[str, Any], throttle: DomainThrottle,
     record["downloaded_at"] = now_iso()
     record["error_kind"] = None
     record["download_error"] = None
+
+    # Completeness guard: shell pages (ATS embeds rendering client-side) can
+    # yield short "successful" extractions of marketing/placeholder text.
+    # When suspicious, try to recover the real description from referenced
+    # ATS embed URLs before trusting the result.
+    suspicious, reasons = extraction_suspicion(html_text, text, method)
+    if suspicious:
+        record["extraction_suspicious"] = True
+        record["extraction_suspicion_reasons"] = reasons
+        recovered = _attempt_recovery(
+            html_text, url, throttle, opener, allow_browser_fallback
+        )
+        if recovered:
+            rec_text, rec_method = recovered
+            record["description_text"] = rec_text
+            record["extraction_method"] = rec_method
+            record["content_hash"] = sha256_text(rec_text)
+            record["recovered_with"] = "ats-embed"
+            record["extraction_suspicion_reasons"] = reasons + ["recovered"]
+        else:
+            # Recovery failed: do not report a shell extraction as a valid
+            # success. Route to review instead of letting the AI evaluate
+            # truncated text.
+            record["download_status"] = "failed"
+            record["error_kind"] = "embed_shell_unrecovered"
+            record["download_error"] = (
+                "extraction looks like page shell "
+                f"({', '.join(reasons)}); ATS embed recovery found no "
+                "description"
+            )
+            record["description_text"] = None
+            record["content_hash"] = None
+    else:
+        record.pop("extraction_suspicious", None)
+        record.pop("extraction_suspicion_reasons", None)
     return record
+
+
+def _attempt_recovery(html_text: str, url: str, throttle: DomainThrottle,
+                      opener: Callable[..., Any] | None,
+                      allow_browser_fallback: bool
+                      ) -> tuple[str, str] | None:
+    """Generic ATS-embed recovery; returns (text, method) or None.
+
+    Fetches only public content referenced by the page, through the shared
+    fetch primitive with the caller's throttle and opener. The headless
+    browser is only used as a last resort, mirroring the javascript_required
+    path, and never to bypass access restrictions."""
+
+    def fetch(candidate: str) -> str | None:
+        try:
+            cand_throttle_domain = urllib.parse.urlparse(candidate).netloc.lower()
+            throttle.acquire(cand_throttle_domain)
+            try:
+                fetched = fetch_response(candidate, opener=opener)
+            finally:
+                throttle.release(cand_throttle_domain)
+        except FetchError:
+            return None
+        return fetched.text
+
+    try:
+        result = recover_description(html_text, url, fetch, extract_description)
+    except Exception:
+        result = None
+    if result:
+        return result
+    if allow_browser_fallback and BROWSER_RENDER_ENABLED:
+        rendered = render_with_headless_browser(url)
+        if rendered:
+            try:
+                text, method = extract_description(rendered)
+                suspicious, _ = extraction_suspicion(rendered, text, method)
+                if text.strip() and not suspicious \
+                        and not _looks_like_page_chrome(text):
+                    return text, method
+            except ExtractionError:
+                pass
+    return None
 
 
 def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
@@ -252,13 +348,15 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             counter["done"] += 1
             n = counter["done"]
 
-        # Cache reuse: same URL and unchanged content -> skip the download.
+        # Cache reuse: same URL, unchanged content and a cache entry produced
+        # by the current downloader version -> skip the download.
         cached = existing_descriptions.get(key)
         url = str(job.get("url") or "").strip()
         if (
             not refresh
             and cached
             and cached.get("download_status") == "success"
+            and _cache_version_ok(cached)
             and str(cached.get("url", "")).strip().rstrip("/") == url.rstrip("/")
         ):
             record = dict(job)
@@ -280,9 +378,11 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             and cached
             and cached.get("download_status") == "failed"
             and cached.get("error_kind") in PERMANENT_FAILURE_KINDS
+            and _cache_version_ok(cached)
             and str(cached.get("url", "")).strip().rstrip("/") == url.rstrip("/")
         ):
             record = dict(job)
+            record["download_cache_version"] = DOWNLOAD_CACHE_VERSION
             for field in ("final_url", "http_status", "error_kind",
                           "download_error", "downloaded_at"):
                 if field in cached:
@@ -322,8 +422,10 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
         old = existing_descriptions.get(key)
         if new and new.get("download_status") in ("success", "cached"):
             merged[key] = new
-        elif old and old.get("download_status") == "success":
-            # Fresh attempt failed; keep the old successful description.
+        elif old and old.get("download_status") == "success" \
+                and _cache_version_ok(old):
+            # Fresh attempt failed; keep the old successful description
+            # (only when it came from the current downloader version).
             old = dict(old)
             old["download_status"] = "cached"
             old["cache_hit"] = True
@@ -335,6 +437,7 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
                 and old
                 and old.get("download_status") == "failed"
                 and old.get("error_kind") in PERMANENT_FAILURE_KINDS
+                and _cache_version_ok(old)
             ):
                 # Permanent failure known from before: keep the original
                 # diagnosis instead of overwriting it with a fresh attempt.
@@ -350,7 +453,7 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
                 merged[key] = new
         elif new:
             merged[key] = new
-        elif old:
+        elif old and _cache_version_ok(old):
             merged[key] = old
 
     # Download report (one entry per job in shortlist order).

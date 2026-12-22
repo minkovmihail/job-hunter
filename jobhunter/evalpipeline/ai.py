@@ -39,7 +39,7 @@ You must NOT evaluate general job suitability, skills, salary, seniority, or any
 Restriction types you must look for:
 - residency: the applicant must reside/live in a specific place ("must currently reside in the United States").
 - employment_country: the employer can only employ people in specific countries (registered entity, approved payroll countries).
-- work_authorization: the applicant must already have the right to work somewhere, or sponsorship is unavailable.
+- work_authorization: the applicant must already have the right to work somewhere, or sponsorship is unavailable. This INCLUDES citizenship and vetting requirements that effectively bar non-citizens/non-residents: "U.S. citizenship required", "must be able to pass a background investigation", security-clearance eligibility (e.g. HSPD-12, PIV card, TS/SCI). Such requirements are location/work-authorization restrictions: when the configured preferences are worldwide/open, a "U.S. citizenship required" listing is INCOMPATIBLE.
 - remote_work_region: remote work is limited to a region ("Remote within Europe only", "not open to candidates outside the EEA").
 - timezone: ONLY when it effectively imposes a geographical limitation (must reside in a country, must work from a specific time-zone region). A generic requirement to overlap with business hours (e.g. "overlap with US Eastern business hours") is NOT automatically a residency restriction.
 
@@ -47,6 +47,7 @@ Critical distinctions:
 - Employer headquarters location, office locations, customer locations, and team locations are NOT restrictions on where the applicant must be. ("Our headquarters are in New York. Fully remote, open worldwide." is NOT a US restriction.)
 - "Work with our US-based team" is NOT automatically a geographical restriction.
 - The country where the job can be performed matters; the country where the applicant must reside matters; work-authorization requirements matter. Interpret the actual meaning, not keyword matches.
+- A citizenship or security-clearance requirement (see work_authorization above) IS a restriction even when the listing says "Remote": e.g. "U.S. citizenship and ability to pass an HSPD-12 Tier 2 background investigation and obtain a federal Personal Identity Verification (PIV) card" bars non-US-citizen applicants and must not be treated as unrestricted.
 
 Decision rules:
 - compatible: no relevant geographical restriction, or the requirements are compatible with the configured locations.
