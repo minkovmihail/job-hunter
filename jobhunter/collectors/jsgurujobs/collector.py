@@ -199,8 +199,14 @@ def run() -> int:
     return run_collector(run_pipeline)
 
 
-def run_pipeline() -> int:
-    """Execute all pipeline steps in order."""
+def run_pipeline(now: datetime | None = None) -> int:
+    """Execute all pipeline steps in order.
+
+    ``now`` overrides the current UTC time used for posting-age decisions
+    (stale-card crawl stops, estimated dates, filter evaluation); it
+    defaults to ``datetime.now(timezone.utc)`` and exists so tests can
+    evaluate the pipeline against a fixed clock.
+    """
     print("\n" + "=" * 70)
     print("JOB HUNTER — JSGURUJOBS UPDATE PIPELINE")
     print("=" * 70)
@@ -223,7 +229,7 @@ def run_pipeline() -> int:
     shortlist_path = processed_dir / "shortlist.json"
     rejected_path = processed_dir / "rejected_jobs.json"
 
-    now = datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc)
     now_iso = now.isoformat()
 
     # -------------------------------------------------------------------------

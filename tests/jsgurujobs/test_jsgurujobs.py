@@ -553,7 +553,12 @@ class TestRunPipeline(unittest.TestCase):
         self.addCleanup(err_patch.__exit__, None, None, None)
 
     def _run(self, pages: dict[int, str], detail_html: str | None = None):
-        """Run run_pipeline with fetch_text stubbed from ``pages``."""
+        """Run run_pipeline with fetch_text stubbed from ``pages``.
+
+        The pipeline clock is pinned to the test's fixed ``NOW`` so the
+        fixtures' relative/posted dates stay deterministic (the suite must
+        not depend on the real system date).
+        """
         calls = []
 
         def fake_fetch(url, **kwargs):
@@ -570,7 +575,7 @@ class TestRunPipeline(unittest.TestCase):
             raise AssertionError(f"unexpected fetch: {url}")
 
         with mock.patch.object(collector, "fetch_text", side_effect=fake_fetch):
-            return run_pipeline(), calls
+            return run_pipeline(now=NOW), calls
 
     def _read(self, rel: str):
         return json.loads((self.root / rel).read_text(encoding="utf-8"))
