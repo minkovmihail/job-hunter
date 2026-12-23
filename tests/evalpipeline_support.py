@@ -44,8 +44,11 @@ from jobhunter.evalpipeline.config import (
     AI_MAX_RETRIES,
     AI_MAX_TOKENS,
     AI_TEMPERATURE,
+    DEFAULT_LANGUAGES,
+    load_candidate_profile,
     load_location_preferences,
     preferences_explanation,
+    profile_explanation,
     resolve_ai_config,
 )
 from jobhunter.evalpipeline.downloader import (
@@ -136,21 +139,44 @@ SAMPLE_HTML = """<html><head><title>Senior Engineer | Acme</title></head>
 
 def valid_ai_response(decision="compatible", evidence_quote=None,
                       description="", restriction_types=None):
+    """Build a valid combined AI response (location + language + profile_fit).
+
+    The three sub-decisions all equal ``decision`` so the deterministic
+    combination rule reproduces it.
+    """
     types = restriction_types or (["residency"] if decision == "incompatible" else [])
-    resp = {
+    evidence = []
+    if evidence_quote:
+        evidence = [{"quote": evidence_quote, "interpretation": "test"}]
+    sub = {
         "decision": decision,
-        "has_location_restriction": decision == "incompatible",
-        "restriction_types": types,
-        "restricted_locations": ["United States"] if decision == "incompatible" else [],
-        "allowed_locations": [],
         "reasoning": "test reasoning",
-        "evidence": [],
         "configuration_match": "test config match",
+        "evidence": evidence,
         "confidence": 0.9,
     }
-    if evidence_quote:
-        resp["evidence"] = [{"quote": evidence_quote, "interpretation": "test"}]
-    return resp
+    return {
+        "decision": decision,
+        "location": {
+            **sub,
+            "has_location_restriction": decision == "incompatible",
+            "restriction_types": types,
+            "restricted_locations": ["United States"] if decision == "incompatible" else [],
+            "allowed_locations": [],
+        },
+        "language": {
+            **sub,
+            "required_languages": [],
+            "conflicting_languages": [],
+        },
+        "profile_fit": {
+            **sub,
+            "matching_aspects": [],
+            "conflicting_aspects": [],
+        },
+        "reasoning": "test combined reasoning",
+        "confidence": 0.9,
+    }
 
 
 class FakeAI:

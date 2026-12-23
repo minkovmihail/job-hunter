@@ -1,7 +1,8 @@
-"""Sequential AI location evaluation (Phase 2) with caching.
+"""Sequential AI evaluation (Phase 2) with caching.
 
 Evaluations are strictly sequential (one AI request at a time). Cache
-invalidation uses content hash + config hash + prompt version.
+invalidation uses content hash + location config hash + profile hash +
+prompt version.
 """
 from __future__ import annotations
 
@@ -23,10 +24,12 @@ from jobhunter.common.json_io import load_json, now_iso, write_json
 
 from .config import AI_MAX_RETRIES
 
-# Prompt version: cache invalidation for evaluations. v2: citizenship /
-# security-clearance requirements explicitly classified as work_authorization
-# restrictions, and the extractor gained embed-shell recovery.
-PROMPT_VERSION = "loc-eval-v2"
+# Prompt version: cache invalidation for evaluations. v3: single combined AI
+# call now also checks language requirements and candidate profile fit
+# (location/language/profile_fit sub-decisions + combined decision). v2:
+# citizenship / security-clearance requirements explicitly classified as
+# work_authorization restrictions, and the extractor gained embed-shell recovery.
+PROMPT_VERSION = "loc-eval-v3"
 
 
 def load_cached_evaluations(path: Path) -> dict[str, dict[str, Any]]:
@@ -51,10 +54,11 @@ def evaluation_cache_valid(rec: dict[str, Any], content_hash: str,
 
 
 def evaluate_one(client: AIClient, job: dict[str, Any], description: str,
-                 prefs: dict[str, Any]) -> dict[str, Any]:
+                 prefs: dict[str, Any],
+                 profile: dict[str, Any] | None = None) -> dict[str, Any]:
     """One AI evaluation with a controlled retry (count from config/llm.json).
     Raises AIError when the model output cannot be used."""
-    user_prompt = build_user_prompt(job, prefs, description)
+    user_prompt = build_user_prompt(job, prefs, description, profile)
     max_retries = client.max_retries() if hasattr(client, "max_retries") else AI_MAX_RETRIES
     last_error: Exception | None = None
     for attempt in range(max_retries + 1):
@@ -100,11 +104,14 @@ def phase_evaluate(jobs: list[dict[str, Any]],
                    evaluations_path: Path,
                    reevaluate: bool,
                    client: AIClient,
+                   profile: dict[str, Any] | None = None,
                    progress: Callable[[str], None] | None = None) -> dict[str, dict[str, Any]]:
     """Run the sequential AI evaluation phase. Returns {job_key: evaluation}.
 
     Evaluations are strictly sequential: one AI request at a time, in input
-    order. `client` only needs a `.chat(system, user)` method.
+    order. `client` only needs a `.chat(system, user)` method. Cache
+    invalidation uses the location prefs hash plus the candidate-profile
+    (languages + profile description) hash.
     """
     emit = progress or (lambda msg: print(msg, flush=True))
     to_eval = [(job, descriptions.get(job_key(job))) for job in jobs]
@@ -125,7 +132,7 @@ def phase_evaluate(jobs: list[dict[str, Any]],
             continue
         evaluable.append((job, desc))
 
-    emit("\nPHASE 2: AI LOCATION EVALUATION")
+    emit("\nPHASE 2: AI EVALUATION (location + language + profile)")
     model_ref = getattr(getattr(client, "config", None), "get", None)
     if model_ref:
         emit(f"Model: {client.config['model_ref']} | prompt version: {PROMPT_VERSION}\n")
@@ -140,18 +147,19 @@ def phase_evaluate(jobs: list[dict[str, Any]],
             **_job_identity(job),
             "content_hash": desc.get("content_hash"),
             "config_hash": prefs["hash"],
+            "profile_hash": (profile or {}).get("hash", ""),
             "prompt_version": PROMPT_VERSION,
         }
         cached_rec = cached.get(key)
-        if not reevaluate and cached_rec and evaluation_cache_valid(
-            cached_rec, desc.get("content_hash", ""), prefs["hash"]
-        ):
+        profile_hash = (profile or {}).get("hash", "")
+        if (not reevaluate and cached_rec
+                and evaluation_cache_valid(cached_rec, desc.get("content_hash", ""),
+                                           prefs["hash"])
+                and cached_rec.get("profile_hash", "") == profile_hash):
             rec.update({k: v for k, v in cached_rec.items()
-                        if k in ("status", "decision", "has_location_restriction",
-                                 "restriction_types", "restricted_locations",
-                                 "allowed_locations", "reasoning", "evidence",
-                                 "configuration_match", "confidence", "evaluated_at",
-                                 "note", "evidence_verified")})
+                        if k in ("status", "decision", "location", "language",
+                                 "profile_fit", "reasoning", "confidence",
+                                 "evaluated_at", "note", "evidence_verified")})
             rec.setdefault("status", "evaluated")
             rec["cache_hit"] = True
             results[key] = rec
@@ -164,7 +172,8 @@ def phase_evaluate(jobs: list[dict[str, Any]],
         title = str(job.get("title") or "?")[:50]
         emit(f"[{i}/{total_pending}] Evaluating {title}")
         try:
-            evaluation = evaluate_one(client, job, desc["description_text"], prefs)
+            evaluation = evaluate_one(client, job, desc["description_text"],
+                                      prefs, profile)
             rec.update(evaluation)
             rec["status"] = "evaluated"
             rec["evaluated_at"] = now_iso()
@@ -183,6 +192,7 @@ def phase_evaluate(jobs: list[dict[str, Any]],
         "generated_at": now_iso(),
         "prompt_version": PROMPT_VERSION,
         "config_hash": prefs["hash"],
+        "profile_hash": (profile or {}).get("hash", ""),
         "count": len(results),
         "evaluations": list(results.values()),
     })

@@ -1,6 +1,6 @@
 # Job Hunter — RemoteJobDaily Manual Update Pipeline
 
-A manually-executed pipeline to collect, normalize, search, filter, and export jobs from RemoteJobDaily, then evaluate each matched job for location restrictions with an AI model.
+A manually-executed pipeline to collect, normalize, search, filter, and export jobs from RemoteJobDaily, then evaluate each matched job with an AI model for location restrictions, language requirements, and profile fit.
 
 ## Requirements
 
@@ -144,14 +144,31 @@ The SQLite database at `data/jobs.sqlite3` stores:
 - `last_seen` timestamp (updated each run)
 - Filter pass/fail status with rejection reasons
 
-## Stage 2 — Location Restriction Evaluation
+## Stage 2 — AI Evaluation (Location + Language + Profile Fit)
 
 After stage 1 produces `shortlist.json`, the second stage downloads each job's
 full description from the original job board and asks the configured AI model
-whether the description contains any **location-related restriction**
-(residency, employment country, work authorization, remote-work region,
-timezone) that conflicts with your configured location preferences
-(`locations` / `regions` in `config/filters.json`).
+to evaluate it in three areas:
+
+1. **Location restrictions** — residency, employment country, work
+   authorization, remote-work region, timezone overlap — against your
+   configured location preferences (`locations` / `regions` in
+   `config/filters.json`).
+2. **Language requirements** — the job's spoken/written language
+   requirements vs the languages you speak (`languages` in `config/llm.json`).
+   Any requirement for a language you don't speak is a rejection; English
+   requirements always pass when English is in your languages.
+3. **Profile fit** — the detailed description vs a free-text candidate
+   profile you provide (`profile_description` in `config/llm.json`), e.g.
+   *"I am a JavaScript frontend, backend or full-stack developer, interested
+   in hands-on development and consulting positions. I am not interested in
+   sales, devops, marketing or management roles."* An explicitly excluded
+   role type (sales, DevOps, marketing, management…) is a rejection;
+   ambiguous or subtle mismatches go to review.
+
+The three sub-decisions are combined into one verdict per job: a job is
+**rejected** when any check is incompatible, goes to **review** when any is
+uncertain, and is **approved** only when all three are compatible.
 
 Stage 1 is never modified: `shortlist.json` is only read, never written by
 stage 2. No new filtering, fetching of RemoteJobDaily, or re-running of
@@ -185,6 +202,7 @@ python3 scripts/evaluate_job_locations.py \
 | `--skip-download` | Skip downloading; evaluate saved descriptions |
 | `--reevaluate` | Ignore cached AI evaluations and re-run them |
 | `--config` | Filters config to read location preferences from |
+| `--llm-config` | LLM config to read model settings, languages and profile from |
 | `--no-html` | Skip generating the `results.html` report |
 
 ### How It Works
@@ -227,13 +245,18 @@ is classified for manual review instead.
 **Phase 2 — sequential AI evaluation.** Each description is sent, one at a
 time and in order, to the model configured in `config/llm.json` (an
 OpenAI-compatible `/chat/completions` endpoint). The model receives the job
-title, company, location metadata, your configured location preferences, and
-the full description, and must return structured JSON: decision
-(`compatible` / `incompatible` / `uncertain`), restriction types, and exact
-quotes as evidence. Every quote is verified against the description text;
+title, company, location metadata, your configured location preferences, the
+languages you speak, your candidate profile description, and the full
+description, and must return structured JSON with three sub-verdicts
+(`location`, `language`, `profile_fit`), each with decision
+(`compatible` / `incompatible` / `uncertain`), reasoning, and exact quotes
+as evidence. The top-level decision is computed deterministically from the
+sub-decisions (incompatible > uncertain > compatible), so a model that
+contradicts its own sub-verdicts cannot slip a rejection or approval past
+the combination rule. Every quote is verified against the description text;
 unverifiable quotes are discarded. A restriction flag contradicted by a
-`compatible` decision is downgraded to `uncertain`. When in doubt the model
-must prefer `uncertain` over rejecting.
+`compatible` location sub-verdict is downgraded to `uncertain`. When in
+doubt the model must prefer `uncertain` over rejecting.
 
 The AI endpoint, model, and runtime settings are read **only** from
 `config/llm.json` (see [LLM configuration](#llm-configuration)); nothing is
@@ -255,7 +278,9 @@ development/agent settings in `opencode.json`:
   "max_tokens": 2048,
   "temperature": 0.0,
   "timeout_seconds": 300,
-  "max_retries": 1
+  "max_retries": 1,
+  "languages": ["English"],
+  "profile_description": "I am a JavaScript frontend, backend or full-stack developer..."
 }
 ```
 
@@ -269,6 +294,8 @@ development/agent settings in `opencode.json`:
 | `temperature` | no | Sampling temperature (default 0.0) |
 | `timeout_seconds` | no | Per-request timeout (default 300) |
 | `max_retries` | no | Controlled retries on malformed/failed response (default 1) |
+| `languages` | no | Languages the candidate speaks; jobs requiring any other language are rejected (default `["English"]`) |
+| `profile_description` | no | Free-text candidate profile the AI compares job descriptions against (default `""` = profile check always uncertain) |
 
 The file must exist and be valid; if it is missing or incomplete the script
 fails fast with a clear message instead of falling back to anything.
@@ -285,10 +312,11 @@ fails fast with a clear message instead of falling back to anything.
   while temporary failures (429/5xx/timeouts/network) are retried
   automatically on the next run. `--refresh` retries everything.
 - **Evaluations** are cached by job id + description content hash + config
-  hash (of your location preferences) + prompt version. Changing
-  `config/filters.json` locations/regions, updating a description, or bumping
-  the prompt version automatically triggers re-evaluation. `--reevaluate`
-  forces it unconditionally.
+  hash (of your location preferences) + profile hash (of your languages +
+  profile description) + prompt version. Changing `config/filters.json`
+  locations/regions, `config/llm.json` languages/profile_description,
+  updating a description, or bumping the prompt version automatically
+  triggers re-evaluation. `--reevaluate` forces it unconditionally.
 
 ### Stage 2 Output Files
 
@@ -296,15 +324,19 @@ fails fast with a clear message instead of falling back to anything.
 data/processed/job_descriptions.json          — Descriptions + metadata (all jobs)
 data/processed/description_download_report.json — Per-job download status/errors
 data/processed/location_evaluations.json      — Full AI evaluation state (cache source)
-data/processed/location_approved.json         — decision: compatible ⭐
-data/processed/location_rejected.json         — decision: incompatible
+data/processed/location_approved.json         — decision: compatible on all checks ⭐
+data/processed/location_rejected.json         — decision: incompatible on any check
 data/processed/location_review.json           — uncertain / AI errors / missing descriptions
 data/processed/results.html                   — Pretty HTML report (all three sections) ⭐
 ```
 
 All exports preserve every original job field, attach the description text,
-and are written atomically. Jobs with no downloadable description or AI
-errors always land in `location_review.json` for manual review.
+and are written atomically. Each evaluated record carries the full
+`location_evaluation` object (per-check sub-verdicts for `location`,
+`language` and `profile_fit`, plus the combined `decision`), and rejected
+jobs a `decision_reason` string naming the failing check(s). Jobs with no
+downloadable description or AI errors always land in `location_review.json`
+for manual review.
 
 ### HTML Report (`results.html`)
 
@@ -312,12 +344,12 @@ Every stage-2 run also renders a self-contained HTML report (no external
 assets) from the three decision JSON files, with three sections — Approved,
 Review, Rejected — each a table with one row per job:
 
-| Title | Posted At | Company | Source | Category | Reason* |
-|-------|-----------|---------|--------|----------|---------|
+| Title | Posted At | Company | Source | Category | Reason |
+|-------|-----------|---------|--------|----------|--------|
 
-\* The Review section only adds a **Reason** column showing `review_reason`
-(`uncertain`, an AI error, or a missing description).
-
+- The **Reason** column shows why a job landed in its section:
+  `decision_reason` (which check failed and why, for rejections), or
+  `review_reason` (`uncertain`, an AI error, or a missing description).
 - The title is a hyperlink to the job's `url` field (opens in a new tab).
 - Rows in every section are sorted by `posted_at`, newest on top; jobs with
   a missing/unparseable timestamp sink to the bottom.
@@ -327,8 +359,9 @@ Review, Rejected — each a table with one row per job:
 
 ### What the AI Checks (and Does Not Check)
 
-The model detects **only** location restrictions relevant to where you can
-live and work:
+The model evaluates three areas:
+
+**Location restrictions** (where you can live and work):
 
 - Residency requirements ("must reside in Germany")
 - Employment-country limits ("we can only employ candidates in the US")
@@ -338,8 +371,20 @@ live and work:
 
 It explicitly does **not** treat company headquarters, office, or team
 location mentions as restrictions (e.g. "HQ in New York, fully remote" is
-compatible). It also does **not** evaluate skills, salary, seniority, or CV
-suitability — those remain stage-1/filter concerns.
+compatible).
+
+**Language requirements**: a job requiring a language you don't speak
+(e.g. "Fluent German required" when `languages: ["English"]`) is
+incompatible; English requirements always pass. Ambiguous language
+expectations go to review.
+
+**Profile fit**: the detailed description vs your `profile_description`.
+Explicitly excluded role types (sales, DevOps, marketing, management…) are
+incompatible; a clearly matching role (JavaScript full-stack development,
+consulting) is compatible; subjective or subtle mismatches go to review.
+
+It does **not** evaluate skills, salary, seniority, or CV suitability —
+those remain stage-1/filter concerns.
 
 ### Known Extraction Limitations
 
@@ -443,20 +488,20 @@ job-hunter/
 │   ├── remotejobdaily/         # RemoteJobDaily library (source, search index)
 │   │   ├── source.py               # Fetch and normalize
 │   │   ├── search_index.py         # Search-index implementation
-│   └── evalpipeline/               # Stage 2: location-restriction evaluator package
+│   └── evalpipeline/               # Stage 2: AI evaluator package
 │       ├── __init__.py             # Package docstring + module map
 │       ├── cli.py                  # Stage-2 CLI (parse_args, main)
-│       ├── config.py               # Location preferences + AI config (config/llm.json)
+│       ├── config.py               # Location preferences + AI config + candidate profile (config/llm.json)
 │       ├── browser.py              # Optional headless-browser rendering fallback
 │       ├── extractor.py            # HTML → description text (JSON-LD, selectors, regex)
 │       ├── downloader.py           # Downloads via common.http, record schema, caching
-│       ├── ai.py                   # AIClient, prompts, response validation
+│       ├── ai.py                   # AIClient, prompts (location/language/profile), response validation
 │       ├── evaluate.py             # Sequential AI evaluation + evaluation cache
 │       ├── export.py               # approved/rejected/review JSON export
 │       └── report.py               # pretty HTML report (results.html)
 ├── config/
 │   ├── filters.json            # Filter configuration (+ location preferences for stage 2)
-│   └── llm.json                # Runtime LLM settings (endpoint, model, knobs) for stage 2
+│   └── llm.json                # Runtime LLM settings + stage-2 check knobs (languages, profile_description)
 ├── tests/
 │   ├── test_runners.py         # Collector runner / contract tests
 │   ├── test_no_path_mutation.py # Regression guard: imports never touch sys.path
@@ -506,13 +551,13 @@ This implementation:
 ✅ Applies all configured filters deterministically  
 ✅ Exports JSON with atomic writes  
 ✅ Tracks job history with deduplication  
-✅ Downloads job descriptions concurrently and evaluates location restrictions with the configured AI model (stage 2, refactored into the `jobhunter.evalpipeline` package)
+✅ Downloads job descriptions concurrently and evaluates location restrictions, language requirements, and profile fit with the configured AI model (stage 2, refactored into the `jobhunter.evalpipeline` package)
 
 This implementation does NOT:
 
 ❌ Run automatically on a schedule  
 ❌ Fetch full job descriptions in stage 1 (stage 2 does this separately)  
-❌ Compare jobs against a CV  
+❌ Compare jobs against a CV (the profile check uses a free-text profile description, not a full CV)  
 
 ## License
 

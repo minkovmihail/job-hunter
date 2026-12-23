@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the stage-2 location evaluator (scripts/evaluate_job_locations.py).
+# Run the stage-2 AI evaluator (scripts/evaluate_job_locations.py).
 #
 # Sets JOB_HUNTER_ROOT to this repo's root (the directory containing this
 # script) and forwards all arguments to scripts/evaluate_job_locations.py.

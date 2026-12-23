@@ -27,11 +27,13 @@ class TestCommandLine(unittest.TestCase):
         self.assertFalse(args.reevaluate)
         self.assertFalse(args.no_html)
         self.assertTrue(args.input.endswith("shortlist.json"))
+        self.assertTrue(args.llm_config.endswith("llm.json"))
 
     def test_overrides(self):
         args = parse_args(["--workers", "12", "--refresh", "--skip-download",
                            "--reevaluate", "--no-html", "--input", "/tmp/in.json",
-                           "--output-dir", "/tmp/out"])
+                           "--output-dir", "/tmp/out",
+                           "--llm-config", "/tmp/llm.json"])
         self.assertEqual(args.workers, 12)
         self.assertTrue(args.refresh)
         self.assertTrue(args.skip_download)
@@ -39,6 +41,7 @@ class TestCommandLine(unittest.TestCase):
         self.assertTrue(args.no_html)
         self.assertEqual(args.input, "/tmp/in.json")
         self.assertEqual(args.output_dir, "/tmp/out")
+        self.assertEqual(args.llm_config, "/tmp/llm.json")
 
 
 if __name__ == "__main__":

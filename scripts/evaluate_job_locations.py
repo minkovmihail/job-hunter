@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Thin CLI entry point: second-stage location evaluator.
+"""Thin CLI entry point: second-stage AI evaluator.
 
 The pipeline itself lives in the ``jobhunter.evalpipeline`` package
 (config, downloader, extractor, browser, ai, evaluate, export). This
@@ -12,14 +12,18 @@ Reads the existing shortlist, downloads the detailed job descriptions
 concurrently (ThreadPoolExecutor), saves them, and then evaluates each
 description sequentially with the AI model configured in config/llm.json.
 
-The AI's ONLY job is to identify location / residency / employment-country /
-work-authorization restrictions in the detailed description that conflict
-with the configured location preferences (config/filters.json).
-No CV comparison, no suitability scoring, no skill extraction.
+The AI evaluates three areas of each description:
+  - location restrictions vs the configured location preferences
+    (config/filters.json),
+  - language requirements vs the languages the candidate speaks
+    (``languages`` in config/llm.json),
+  - role/responsibility fit vs the free-text candidate profile
+    (``profile_description`` in config/llm.json).
+No CV comparison, no suitability scoring beyond these checks.
 
 Phases:
   1. PHASE 1 — download descriptions concurrently, save to disk.
-  2. PHASE 2 — AI location evaluation, strictly sequential, one job at a time.
+  2. PHASE 2 — AI evaluation, strictly sequential, one job at a time.
 
 Never fetches RemoteJobDaily, never re-runs filtering, never modifies
 shortlist.json.

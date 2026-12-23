@@ -23,6 +23,7 @@ from jobhunter.root import ENV_VAR, RootError, require_root
 from .ai import AIClient
 from .config import (
     AIConfigError,
+    load_candidate_profile,
     load_location_preferences,
     resolve_ai_config,
 )
@@ -57,6 +58,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Force AI re-evaluation even when a cached evaluation exists")
     parser.add_argument("--config", default=str(root / "config" / "filters.json"),
                         help="Path to filters config (default: config/filters.json)")
+    parser.add_argument("--llm-config", default=str(root / "config" / "llm.json"),
+                        help="Path to LLM config (default: config/llm.json)")
     parser.add_argument("--no-html", action="store_true",
                         help="Skip generating the results.html report")
     return parser.parse_args(argv)
@@ -77,9 +80,10 @@ def main(argv: list[str] | None = None) -> int:
     input_path = Path(args.input)
     out_dir = Path(args.output_dir)
     config_path = Path(args.config)
+    llm_config_path = Path(args.llm_config)
 
     print("=" * 70)
-    print("JOB HUNTER — LOCATION RESTRICTION EVALUATOR (STAGE 2)")
+    print("JOB HUNTER — AI EVALUATOR (STAGE 2)")
     print("=" * 70)
 
     # Load shortlist (read-only; never modified).
@@ -137,17 +141,36 @@ def main(argv: list[str] | None = None) -> int:
 
     # ---- Resolve AI configuration ----
     try:
-        ai_config = resolve_ai_config(root)
+        ai_config = resolve_ai_config(root, llm_config_path)
     except AIConfigError as exc:
         print(f"\nERROR: {exc}", file=sys.stderr)
         print("Cannot evaluate without the configured AI model.", file=sys.stderr)
         return 1
+
+    # Candidate languages + profile description (stage-2 check knobs).
+    try:
+        profile = load_candidate_profile(ai_config)
+    except AIConfigError as exc:
+        print(f"\nERROR: {exc}", file=sys.stderr)
+        return 1
+    if not profile["languages"]:
+        print("WARNING: no languages configured; language checks will be uncertain.")
+    if not profile["profile_description"]:
+        print("WARNING: no candidate profile description configured; "
+              "profile-fit checks will be uncertain.")
+    print(f"Candidate languages: {profile['languages'] or '(none)'}")
+    if profile["profile_description"]:
+        profile_text = profile["profile_description"]
+        if len(profile_text) > 120:
+            profile_text = profile_text[:117] + "..."
+        print(f"Candidate profile: {profile_text}")
 
     client = AIClient(ai_config)
 
     # ---- Phase 2: sequential evaluation ----
     evaluations = phase_evaluate(
         jobs, downloadable, prefs, evaluations_path, args.reevaluate, client,
+        profile,
     )
 
     # ---- Exports ----

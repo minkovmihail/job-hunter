@@ -95,9 +95,10 @@ class TestHtmlReport(unittest.TestCase):
         self.assertIn("<th>Reason</th>", review)
         self.assertIn("uncertain", review)
         self.assertIn("AI down", review)
-        # The reason column exists only in the review section.
+        # The Reason column exists in every section (approved/rejected show
+        # the decision reason; review shows the review reason).
         approved = html[html.index('id="approved"'):html.index('id="review"')]
-        self.assertNotIn("<th>Reason</th>", approved)
+        self.assertIn("<th>Reason</th>", approved)
 
     def test_html_escaping(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -120,6 +120,41 @@ class TestSequentialEvaluation(unittest.TestCase):
         self.assertTrue(all(r["config_hash"] == new_prefs["hash"]
                             for r in data["evaluations"]))
 
+    def test_profile_hash_change_triggers_reevaluation(self):
+        profile1 = {"languages": ["English"], "profile_description": "",
+                    "hash": sha256_text("profile-1")}
+        profile2 = {"languages": ["English", "German"],
+                    "profile_description": "backend dev",
+                    "hash": sha256_text("profile-2")}
+        ai_client = FakeAI([json.dumps(valid_ai_response("compatible"))] * 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ev.json"
+            phase_evaluate(self.jobs, self.descs, self.prefs, path, False,
+                           ai_client, profile1)
+            first_calls = len(ai_client.calls)
+            # Same location prefs, different profile -> re-evaluation.
+            ai_client.responses = [json.dumps(valid_ai_response("compatible"))] * 3
+            phase_evaluate(self.jobs, self.descs, self.prefs, path, False,
+                           ai_client, profile2)
+            data = json.loads(path.read_text())
+        self.assertEqual(len(ai_client.calls), first_calls + 3)
+        self.assertTrue(all(r["profile_hash"] == profile2["hash"]
+                            for r in data["evaluations"]))
+
+    def test_profile_cached_on_second_run(self):
+        profile = {"languages": ["English"], "profile_description": "dev",
+                   "hash": sha256_text("profile-dev")}
+        ai_client = FakeAI([json.dumps(valid_ai_response("compatible"))] * 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ev.json"
+            phase_evaluate(self.jobs, self.descs, self.prefs, path, False,
+                           ai_client, profile)
+            first_calls = len(ai_client.calls)
+            second = phase_evaluate(self.jobs, self.descs, self.prefs, path,
+                                    False, ai_client, profile)
+        self.assertEqual(len(ai_client.calls), first_calls)  # no new AI calls
+        self.assertTrue(all(r.get("cache_hit") for r in second.values()))
+
     def test_jobs_without_description_go_to_review(self):
         ai_client = FakeAI([])
         jobs = [make_job("9"), make_job("10")]
@@ -172,7 +207,7 @@ class TestRestrictionScenarios(unittest.TestCase):
         rec, _ = self._evaluate(desc, valid_ai_response(
             "incompatible", "Applicants must currently reside in the United States.", desc))
         self.assertEqual(rec["decision"], "incompatible")
-        self.assertIn("residency", rec["restriction_types"])
+        self.assertIn("residency", rec["location"]["restriction_types"])
 
     def test_employment_country_restriction(self):
         desc = ("We can only employ candidates in countries where we have a "
@@ -182,7 +217,7 @@ class TestRestrictionScenarios(unittest.TestCase):
             "We can only employ candidates in countries where we have a registered entity",
             desc, restriction_types=["employment_country"]))
         self.assertEqual(rec["decision"], "incompatible")
-        self.assertIn("employment_country", rec["restriction_types"])
+        self.assertIn("employment_country", rec["location"]["restriction_types"])
 
     def test_work_authorization_restriction(self):
         desc = ("Candidates must be legally authorized to work in Germany. "
@@ -192,7 +227,7 @@ class TestRestrictionScenarios(unittest.TestCase):
             "Candidates must be legally authorized to work in Germany.", desc,
             restriction_types=["work_authorization"]))
         self.assertEqual(rec["decision"], "incompatible")
-        self.assertIn("work_authorization", rec["restriction_types"])
+        self.assertIn("work_authorization", rec["location"]["restriction_types"])
 
     def test_remote_region_restriction(self):
         desc = "This remote role is available within Europe only."
@@ -200,13 +235,13 @@ class TestRestrictionScenarios(unittest.TestCase):
             "incompatible", "This remote role is available within Europe only.", desc,
             restriction_types=["remote_work_region"]))
         self.assertEqual(rec["decision"], "incompatible")
-        self.assertIn("remote_work_region", rec["restriction_types"])
+        self.assertIn("remote_work_region", rec["location"]["restriction_types"])
 
     def test_timezone_only_requirement_not_rejected(self):
         desc = "You must overlap with US Eastern business hours (9am-5pm ET)."
         rec, _ = self._evaluate(desc, valid_ai_response("compatible"))
         self.assertEqual(rec["decision"], "compatible")
-        self.assertFalse(rec["has_location_restriction"])
+        self.assertFalse(rec["location"]["has_location_restriction"])
 
     def test_headquarters_mention_not_a_restriction(self):
         desc = ("Our headquarters are in New York. This position is fully remote "
@@ -240,6 +275,123 @@ class TestRestrictionScenarios(unittest.TestCase):
         rec = results[job_key(job)]
         self.assertEqual(rec["decision"], "uncertain")
         self.assertIn("No location preferences", ai_client.calls[0][1])
+
+
+class TestLanguageAndProfileScenarios(unittest.TestCase):
+    """Scenario tests for the language + profile-fit checks: the prompt
+    carries the configured knobs and the combined verdict is computed from
+    the sub-decisions."""
+
+    def setUp(self):
+        self.prefs = load_location_preferences({
+            "locations": ["Remote", "International", "Anywhere"],
+            "regions": ["Europe", "Worldwide"],
+        })
+        self.profile = {
+            "languages": ["English"],
+            "profile_description": (
+                "I am a JavaScript frontend, backend or full-stack developer. "
+                "I am interested in hands-on development and consulting "
+                "positions. I am not interested in sales, DevOps, marketing "
+                "or management roles."
+            ),
+            "hash": sha256_text("profile"),
+        }
+
+    def _evaluate(self, description, ai_response):
+        job = make_job()
+        ai_client = FakeAI([json.dumps(ai_response)])
+        with tempfile.TemporaryDirectory() as tmp:
+            results = phase_evaluate(
+                [job],
+                {job_key(job): {**job, "download_status": "success",
+                                "description_text": description,
+                                "content_hash": sha256_text(description)}},
+                self.prefs, Path(tmp) / "ev.json", False, ai_client,
+                self.profile)
+        return results[job_key(job)], ai_client
+
+    def test_prompt_includes_languages_and_profile(self):
+        desc = "Fully remote, worldwide."
+        _, ai_client = self._evaluate(desc, valid_ai_response("compatible"))
+        system, user = ai_client.calls[0]
+        self.assertIn("English", user)
+        self.assertIn("JavaScript frontend", user)
+        self.assertIn("hands-on development", user)
+        self.assertIn("not interested in sales", user)
+        self.assertIn("language", system.lower())
+        self.assertIn("profile", system.lower())
+
+    def test_language_requirement_incompatible(self):
+        desc = "Fluent German required for this position."
+        resp = valid_ai_response("incompatible")
+        resp["language"] = {
+            **resp["language"],
+            "decision": "incompatible",
+            "required_languages": ["German"],
+            "conflicting_languages": ["German"],
+            "reasoning": "German required; candidate speaks only English.",
+        }
+        rec, _ = self._evaluate(desc, resp)
+        self.assertEqual(rec["decision"], "incompatible")
+        self.assertEqual(rec["language"]["decision"], "incompatible")
+        self.assertIn("German", rec["language"]["conflicting_languages"])
+
+    def test_english_requirement_compatible(self):
+        desc = "All communication must be in English."
+        rec, _ = self._evaluate(desc, valid_ai_response("compatible"))
+        self.assertEqual(rec["decision"], "compatible")
+        self.assertEqual(rec["language"]["decision"], "compatible")
+
+    def test_profile_mismatch_incompatible(self):
+        desc = "We are hiring a Sales Development Representative."
+        resp = valid_ai_response("incompatible")
+        resp["profile_fit"] = {
+            **resp["profile_fit"],
+            "decision": "incompatible",
+            "conflicting_aspects": ["sales role"],
+            "reasoning": "Sales role; candidate excludes sales.",
+        }
+        rec, _ = self._evaluate(desc, resp)
+        self.assertEqual(rec["decision"], "incompatible")
+        self.assertEqual(rec["profile_fit"]["decision"], "incompatible")
+
+    def test_profile_match_compatible(self):
+        desc = "JavaScript full-stack developer for consulting engagements."
+        rec, _ = self._evaluate(desc, valid_ai_response("compatible"))
+        self.assertEqual(rec["decision"], "compatible")
+        self.assertEqual(rec["profile_fit"]["decision"], "compatible")
+
+    def test_ambiguous_language_uncertain(self):
+        desc = "Good communication skills in European languages."
+        resp = valid_ai_response("uncertain")
+        resp["language"] = {
+            **resp["language"],
+            "decision": "uncertain",
+            "reasoning": "Ambiguous language expectation.",
+        }
+        rec, _ = self._evaluate(desc, resp)
+        self.assertEqual(rec["decision"], "uncertain")
+        self.assertEqual(rec["language"]["decision"], "uncertain")
+
+    def test_location_compatible_but_language_incompatible(self):
+        desc = "Remote worldwide. German C1 required."
+        resp = valid_ai_response("incompatible")
+        resp["location"] = {
+            **resp["location"],
+            "decision": "compatible",
+            "has_location_restriction": False,
+            "restriction_types": [],
+            "restricted_locations": [],
+        }
+        resp["language"] = {
+            **resp["language"],
+            "decision": "incompatible",
+            "conflicting_languages": ["German"],
+        }
+        rec, _ = self._evaluate(desc, resp)
+        self.assertEqual(rec["decision"], "incompatible")
+        self.assertEqual(rec["location"]["decision"], "compatible")
 
 
 if __name__ == "__main__":

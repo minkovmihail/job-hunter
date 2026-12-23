@@ -50,6 +50,52 @@ class TestExports(unittest.TestCase):
         self.assertEqual(reasons["3"], "uncertain")
         self.assertEqual(reasons["4"], "AI down")
 
+    def test_combined_verdict_rejection_reason(self):
+        """A job rejected by the language check lands in rejected with a
+        decision_reason naming the failing check."""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            job = make_job("5")
+            descriptions = {job_key(job): {
+                **job, "download_status": "success",
+                "description_text": "German C1 required.",
+                "content_hash": sha256_text("German C1 required."),
+            }}
+            evaluations = {job_key(job): {
+                "job_key": job_key(job), "status": "evaluated",
+                "decision": "incompatible",
+                "location": {"decision": "compatible", "reasoning": "ok"},
+                "language": {"decision": "incompatible",
+                             "reasoning": "German required"},
+                "profile_fit": {"decision": "compatible", "reasoning": "ok"},
+            }}
+            paths = export_decisions([job], descriptions, evaluations, out)
+            rejected = json.loads(paths["rejected"].read_text())
+        self.assertEqual(rejected["count"], 1)
+        reason = rejected["jobs"][0]["decision_reason"]
+        self.assertIn("language", reason)
+        self.assertIn("German required", reason)
+        self.assertNotIn("location", reason)  # compatible checks not listed
+
+    def test_uncertain_subdecision_goes_to_review_with_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            job = make_job("6")
+            evaluations = {job_key(job): {
+                "job_key": job_key(job), "status": "evaluated",
+                "decision": "uncertain",
+                "location": {"decision": "compatible", "reasoning": "ok"},
+                "language": {"decision": "uncertain",
+                             "reasoning": "ambiguous language"},
+                "profile_fit": {"decision": "compatible", "reasoning": "ok"},
+            }}
+            paths = export_decisions([job], {}, evaluations, out)
+            review = json.loads(paths["review"].read_text())
+        self.assertEqual(review["count"], 1)
+        reason = review["jobs"][0]["review_reason"]
+        self.assertIn("language", reason)
+        self.assertIn("ambiguous language", reason)
+
     def test_shortlist_never_modified(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)

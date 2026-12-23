@@ -29,13 +29,13 @@ from typing import Any
 from jobhunter.common.json_io import now_iso
 
 REPORT_FILENAME = "results.html"
-_REPORT_TITLE = "Job Hunter — Location Evaluation Results"
+_REPORT_TITLE = "Job Hunter — Job Evaluation Results"
 
 # Sections in render order: (section key, heading, note shown under heading).
 SECTIONS: tuple[tuple[str, str, str], ...] = (
-    ("approved", "Approved", "Compatible — no location restrictions found."),
+    ("approved", "Approved", "Compatible on all checks — no location restrictions, language requirements or profile conflicts."),
     ("review", "Review", "Uncertain, AI errors, or missing descriptions — manual review."),
-    ("rejected", "Rejected", "Incompatible — location restrictions conflict with your preferences."),
+    ("rejected", "Rejected", "Incompatible — a location restriction, language requirement, or profile conflict."),
 )
 
 
@@ -103,14 +103,19 @@ def _posted_cell(job: dict[str, Any]) -> str:
     return f"<td>{display}</td>"
 
 
+def _reason_text(job: dict[str, Any]) -> str:
+    """Reason column text: review_reason (review section) or decision_reason."""
+    value = job.get("review_reason") or job.get("decision_reason")
+    text = str(value).strip() if value is not None else ""
+    return escape(text) if text else "&mdash;"
+
+
 def _rows(jobs: list[dict[str, Any]], include_reason: bool) -> str:
     out: list[str] = []
     for job in sorted(jobs, key=_sort_key):
         reason = ""
         if include_reason:
-            value = job.get("review_reason")
-            reason = str(value).strip() if value is not None else ""
-            reason = escape(reason) if reason else "&mdash;"
+            reason = _reason_text(job)
         out.append(
             "<tr>"
             f"<td class=\"job-title\">{_title_cell(job)}</td>"
@@ -203,7 +208,7 @@ td.empty {{ text-align: center; color: var(--muted); font-style: italic; padding
 </head>
 <body>
 <header>
-  <h1>Job Hunter &mdash; Location Evaluation Results</h1>
+  <h1>Job Hunter &mdash; Job Evaluation Results</h1>
   <p class="meta">Generated {generated_at} &middot; {total} jobs total</p>
   <div class="summary">
     <span class="badge approved">Approved: {n_approved}</span>
@@ -246,7 +251,9 @@ def _build_html(sections_data: list[tuple[str, list[dict[str, Any]]]],
     for key, jobs in sections_data:
         heading = next(h for k, h, _ in SECTIONS if k == key)
         note = next(n for k, _, n in SECTIONS if k == key)
-        include_reason = key == "review"
+        # Reason column everywhere (approved/rejected show the decision
+        # reason; review shows the review reason).
+        include_reason = True
         chunks.append(_SECTION_TEMPLATE.format(
             key=key,
             heading=heading,
@@ -273,10 +280,11 @@ def write_html_report(out_dir: Path,
     """Render results.html from the three decision JSON files in ``out_dir``.
 
     Decision files default to ``location_approved.json`` /
-    ``location_review.json`` / ``location_rejected.json`` inside ``out_dir``.
-    Missing or unreadable files render as empty sections (with a warning on
-    stderr) instead of failing the report. The write is atomic and returns the
-    report path.
+    ``location_review.json`` / ``location_rejected.json`` inside ``out_dir``
+    (legacy names kept: the AI verdict now covers location + language +
+    profile fit). Missing or unreadable files render as empty sections (with
+    a warning on stderr) instead of failing the report. The write is atomic
+    and returns the report path.
     """
     out_dir = Path(out_dir)
     approved_path = approved_path or out_dir / "location_approved.json"
