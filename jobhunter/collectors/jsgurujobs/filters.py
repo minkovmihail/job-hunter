@@ -35,27 +35,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from jobhunter.common.keywords import keyword_matches
 from jobhunter.common.storage import evaluate as _shared_evaluate
 
-
-def keyword_matches(job: dict[str, Any], keywords: list[str]) -> bool:
-    """True when any configured keyword appears in title/company/skills.
-
-    Mirrors the site's own search semantics (free text over title,
-    company, skills, description). Used as the deterministic include-keyword
-    gate in evaluate_jsgurujobs so jobs collected via a keyword search are
-    not rejected just because the shared evaluate() only looks at title +
-    company.
-    """
-    hay = " ".join(
-        str(job.get(k) or "") for k in ("title", "company")
-    ).casefold()
-    skills = " ".join(str(s) for s in job.get("skills") or []).casefold()
-    for keyword in keywords:
-        needle = str(keyword).strip().casefold()
-        if needle and (needle in hay or needle in skills):
-            return True
-    return False
+__all__ = ["evaluate_jsgurujobs", "keyword_matches"]
 
 
 def evaluate_jsgurujobs(

@@ -60,6 +60,9 @@ from jobhunter.common.pipeline import (
 from jobhunter.common.storage import ingest
 from jobhunter.root import require_root
 
+# Shared helpers (site-agnostic), then sibling modules.
+from jobhunter.common.dates import estimate_posted_at, needs_detail_fetch
+
 # Sibling modules, imported relatively so they can never shadow global names.
 from .fetcher import (
     build_detail_url,
@@ -126,25 +129,25 @@ def _normalize_job(card: dict[str, Any]) -> dict[str, Any]:
 def _estimate_posted_at(job: dict[str, Any], now: datetime) -> str | None:
     """Estimate an ISO posted_at from the card's relative date text.
 
-    Used for jobs whose relative age is unambiguously outside the window
-    (age >= 1 day): rather than fetching every stale job's detail page,
-    we estimate ``now - age`` (floored to the day, matching the site's
-    date-only detail dates). The estimate is only used for accurate
-    rejection reasons (outside_posting_age_window vs posting_date_unknown);
-    exact dates are still fetched for ambiguous jobs via _resolve_posted_date.
+    Delegates to the shared :func:`jobhunter.common.dates.estimate_posted_at`
+    with this site's relative-date parser. Used for jobs whose relative age
+    is unambiguously outside the window (age >= 1 day): rather than fetching
+    every stale job's detail page, we estimate ``now - age`` (floored to the
+    day, matching the site's date-only detail dates). The estimate is only
+    used for accurate rejection reasons (outside_posting_age_window vs
+    posting_date_unknown); exact dates are still fetched for ambiguous jobs
+    via _resolve_posted_date.
     """
-    age = parse_relative_age_days((job.get("posted_text") or "").strip(), now)
-    if age is None:
-        return None
-    estimated = now - timedelta(days=age)
-    return estimated.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    return estimate_posted_at(job, now, parse_relative_age_days)
 
 
 def _needs_detail_fetch(job: dict[str, Any]) -> bool:
     """True when a collected job needs a detail-page fetch for its date.
 
-    The listing card only has a relative date. A job is fetched when the
-    relative date cannot decide the age window:
+    Delegates to the shared :func:`jobhunter.common.dates.needs_detail_fetch`
+    with this site's relative-date parser. The listing card only has a
+    relative date. A job is fetched when the relative date cannot decide
+    the age window:
 
     - posted_at is still None and no relative text exists → unknown date;
     - the relative age is under one day ("5 hours ago", "just now") → the
@@ -155,15 +158,7 @@ def _needs_detail_fetch(job: dict[str, Any]) -> bool:
     posted_at is estimated from the relative text instead (accurate enough
     to produce an outside_posting_age_window rejection).
     """
-    if job.get("posted_at"):
-        return False
-    posted_text = (job.get("posted_text") or "").strip()
-    if not posted_text:
-        return True
-    age = parse_relative_age_days(posted_text, datetime.now(timezone.utc))
-    if age is None:
-        return True
-    return age < 1.0
+    return needs_detail_fetch(job, parse_relative_age_days)
 
 
 def _resolve_posted_date(job: dict[str, Any]) -> None:

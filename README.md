@@ -395,16 +395,23 @@ job-hunter/
 │   │   ├── __init__.py         # discover/load/validate/run utilities
 │   │   ├── remotejobdaily/
 │   │   │   └── collector.py    # Collector contract entry point (run() -> int)
-│   │   └── jsgurujobs/
-│   │       ├── collector.py    # JSGuruJobs collector (fetch, parse, filter, export)
-│   │       ├── fetcher.py      # Site URL builders + listing parsing
-│   │       ├── parser.py       # Listing/detail parsing
+│   │   ├── jsgurujobs/
+│   │   │   ├── collector.py    # JSGuruJobs collector (fetch, parse, filter, export)
+│   │   │   ├── fetcher.py      # Site URL builders + listing parsing
+│   │   │   ├── parser.py       # Listing/detail parsing
+│   │   │   └── filters.py      # Keyword filtering on top of shared evaluate()
+│   │   └── devbg/
+│   │       ├── collector.py    # dev.bg collector (fetch, parse, filter, export)
+│   │       ├── fetcher.py      # Site URL builders + results-counter parsing
+│   │       ├── parser.py       # Listing/detail parsing + year-less date inference
 │   │       └── filters.py      # Keyword filtering on top of shared evaluate()
 │   ├── common/                 # Shared, site-agnostic building blocks
 │   │   ├── __init__.py         # Package docstring (no re-exports)
 │   │   ├── http.py             # Fetch primitive: retries, throttle, decoding
 │   │   ├── json_io.py          # Atomic JSON write, load, timestamps, hashing
 │   │   ├── jobs.py             # Stable job identifier (job_key)
+│   │   ├── keywords.py         # Skills-aware include-keyword gate
+│   │   ├── dates.py            # Detail-fetch decision + posted_at estimation
 │   │   ├── pipeline.py         # Collector scaffolding: run wrapper, config, export, summary
 │   │   └── storage.py          # Deterministic evaluation, SQLite, export
 │   ├── remotejobdaily/         # RemoteJobDaily library (source, search index)
@@ -437,6 +444,8 @@ job-hunter/
 │   ├── test_eval_cli.py        # Stage 2: CLI argument tests
 │   ├── jsgurujobs/             # JSGuruJobs collector tests
 │   │   └── test_jsgurujobs.py  # Parser/filters/pagination/end-to-end tests
+│   ├── devbg/                  # dev.bg collector tests
+│   │   └── test_devbg.py       # Parser/filters/pagination/end-to-end tests
 │   ├── remotejobdaily/         # RemoteJobDaily collector tests
 │       ├── test_update_pipeline.py # Pipeline tests
 │       ├── test_pipeline.py        # Core pipeline tests
