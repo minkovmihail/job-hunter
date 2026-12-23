@@ -185,6 +185,7 @@ python3 scripts/evaluate_job_locations.py \
 | `--skip-download` | Skip downloading; evaluate saved descriptions |
 | `--reevaluate` | Ignore cached AI evaluations and re-run them |
 | `--config` | Filters config to read location preferences from |
+| `--no-html` | Skip generating the `results.html` report |
 
 ### How It Works
 
@@ -298,11 +299,31 @@ data/processed/location_evaluations.json      — Full AI evaluation state (cach
 data/processed/location_approved.json         — decision: compatible ⭐
 data/processed/location_rejected.json         — decision: incompatible
 data/processed/location_review.json           — uncertain / AI errors / missing descriptions
+data/processed/results.html                   — Pretty HTML report (all three sections) ⭐
 ```
 
 All exports preserve every original job field, attach the description text,
 and are written atomically. Jobs with no downloadable description or AI
 errors always land in `location_review.json` for manual review.
+
+### HTML Report (`results.html`)
+
+Every stage-2 run also renders a self-contained HTML report (no external
+assets) from the three decision JSON files, with three sections — Approved,
+Review, Rejected — each a table with one row per job:
+
+| Title | Posted At | Company | Source | Category | Reason* |
+|-------|-----------|---------|--------|----------|---------|
+
+\* The Review section only adds a **Reason** column showing `review_reason`
+(`uncertain`, an AI error, or a missing description).
+
+- The title is a hyperlink to the job's `url` field (opens in a new tab).
+- Rows in every section are sorted by `posted_at`, newest on top; jobs with
+  a missing/unparseable timestamp sink to the bottom.
+- The page has a dark/light-aware style and summary badges (counts per
+  section). Skipped with `--no-html`.
+
 
 ### What the AI Checks (and Does Not Check)
 
@@ -431,7 +452,8 @@ job-hunter/
 │       ├── downloader.py           # Downloads via common.http, record schema, caching
 │       ├── ai.py                   # AIClient, prompts, response validation
 │       ├── evaluate.py             # Sequential AI evaluation + evaluation cache
-│       └── export.py               # approved/rejected/review JSON export
+│       ├── export.py               # approved/rejected/review JSON export
+│       └── report.py               # pretty HTML report (results.html)
 ├── config/
 │   ├── filters.json            # Filter configuration (+ location preferences for stage 2)
 │   └── llm.json                # Runtime LLM settings (endpoint, model, knobs) for stage 2
@@ -446,6 +468,7 @@ job-hunter/
 │   ├── test_eval_ai.py         # Stage 2: AI response validation tests
 │   ├── test_eval_evaluate.py   # Stage 2: sequential evaluation + scenarios
 │   ├── test_eval_export.py     # Stage 2: export tests
+│   ├── test_eval_report.py     # Stage 2: HTML report tests
 │   ├── test_eval_cli.py        # Stage 2: CLI argument tests
 │   ├── jsgurujobs/             # JSGuruJobs collector tests
 │   │   └── test_jsgurujobs.py  # Parser/filters/pagination/end-to-end tests

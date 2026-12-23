@@ -25,16 +25,18 @@ class TestCommandLine(unittest.TestCase):
         self.assertFalse(args.refresh)
         self.assertFalse(args.skip_download)
         self.assertFalse(args.reevaluate)
+        self.assertFalse(args.no_html)
         self.assertTrue(args.input.endswith("shortlist.json"))
 
     def test_overrides(self):
         args = parse_args(["--workers", "12", "--refresh", "--skip-download",
-                           "--reevaluate", "--input", "/tmp/in.json",
+                           "--reevaluate", "--no-html", "--input", "/tmp/in.json",
                            "--output-dir", "/tmp/out"])
         self.assertEqual(args.workers, 12)
         self.assertTrue(args.refresh)
         self.assertTrue(args.skip_download)
         self.assertTrue(args.reevaluate)
+        self.assertTrue(args.no_html)
         self.assertEqual(args.input, "/tmp/in.json")
         self.assertEqual(args.output_dir, "/tmp/out")
 

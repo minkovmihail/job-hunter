@@ -4,3 +4,4 @@ __pycache__/
 .venv/
 data/processed/*
 data/raw/*
+data/jobs.sqlite3

@@ -56,6 +56,7 @@ from jobhunter.evalpipeline.downloader import (
 from jobhunter.evalpipeline.evaluate import PROMPT_VERSION, evaluate_one, phase_evaluate
 from jobhunter.evalpipeline.export import export_decisions
 from jobhunter.evalpipeline.extractor import ExtractionError, extract_description
+from jobhunter.evalpipeline.report import write_html_report
 
 
 # ---------------------------------------------------------------------------

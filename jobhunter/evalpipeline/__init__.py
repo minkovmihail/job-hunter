@@ -13,4 +13,5 @@ Module map (import direction is strictly downward, no cycles):
 - ai         prompts, AI client, response validation
 - evaluate   sequential AI evaluation phase (phase_evaluate) + caching
 - export     approved/rejected/review JSON export
+- report     pretty HTML report (results.html) from the decision JSON files
 """

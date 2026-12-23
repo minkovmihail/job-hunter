@@ -29,6 +29,7 @@ from .config import (
 from .downloader import phase_download
 from .evaluate import phase_evaluate
 from .export import export_decisions
+from .report import write_html_report
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -56,6 +57,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Force AI re-evaluation even when a cached evaluation exists")
     parser.add_argument("--config", default=str(root / "config" / "filters.json"),
                         help="Path to filters config (default: config/filters.json)")
+    parser.add_argument("--no-html", action="store_true",
+                        help="Skip generating the results.html report")
     return parser.parse_args(argv)
 
 
@@ -150,6 +153,14 @@ def main(argv: list[str] | None = None) -> int:
     # ---- Exports ----
     paths = export_decisions(jobs, downloadable, evaluations, out_dir)
 
+    # ---- HTML report ----
+    html_path = None
+    if args.no_html:
+        print("\nHTML report: skipped (--no-html)")
+    else:
+        html_path = write_html_report(out_dir)
+        print(f"\nHTML report: {html_path}")
+
     # ---- Summary ----
     compatible = sum(1 for e in evaluations.values() if e.get("decision") == "compatible")
     incompatible = sum(1 for e in evaluations.values() if e.get("decision") == "incompatible")
@@ -175,6 +186,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  - {paths['approved']}")
     print(f"  - {paths['rejected']}")
     print(f"  - {paths['review']}")
+    if html_path:
+        print(f"  - {html_path}")
     print("\n" + "=" * 70)
     print("Stage 2 complete. Review location_review.json for uncertain/error cases.")
     print("=" * 70)
