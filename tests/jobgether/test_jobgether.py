@@ -618,13 +618,8 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(kw["count"], 1)
         self.assertEqual(kw["jobs"][0]["source_id"], "796")
 
-        # Shortlist: job passes all filters (remote, Europe, angular, fresh).
-        shortlist = self._read("data/processed/shortlist.json")
-        self.assertEqual(shortlist["count"], 1)
-        self.assertEqual(shortlist["jobs"][0]["source_id"], "796")
-        self.assertEqual(self._read("data/processed/rejected_jobs.json")["count"], 0)
-
-        # SQLite storage updated.
+        # SQLite storage updated: the job passes all filters (remote, Europe,
+        # angular, fresh) and is stored as passed.
         db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
         try:
             rows = db.execute("SELECT source, source_id, passed_filters FROM jobs").fetchall()
@@ -651,8 +646,6 @@ class TestRunPipeline(unittest.TestCase):
         # keeps it out of the rejection reasons.
         rejected = self._read("data/processed/rejected_jobs.json")
         self.assertEqual(rejected["count"], 0)
-        shortlist = self._read("data/processed/shortlist.json")
-        self.assertEqual(shortlist["count"], 1)
 
     def test_stale_job_is_rejected(self):
         offer = _offer("798", posted_at="2026-12-10T10:30:00.000Z")
@@ -664,7 +657,6 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(rejected["count"], 1)
         self.assertIn("outside_posting_age_window",
                       rejected["jobs"][0]["_rejection_reasons"])
-        self.assertEqual(self._read("data/processed/shortlist.json")["count"], 0)
 
     def test_missing_posted_at_rejected_as_unknown_date(self):
         offer = _offer("799", posted_at="")
@@ -690,8 +682,12 @@ class TestRunPipeline(unittest.TestCase):
         pages = {1: _page([offer], has_more=False)}
         code, _ = self._run(pages)
         self.assertEqual(code, 0, self.stderr.getvalue())
-        shortlist = self._read("data/processed/shortlist.json")
-        self.assertEqual(shortlist["count"], 1)
+        db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
+        try:
+            rows = db.execute("SELECT passed_filters FROM jobs").fetchall()
+        finally:
+            db.close()
+        self.assertEqual(rows, [(1,)])
 
     def test_no_keywords_configured_treats_all_as_matches(self):
         self.cfg["include_keywords"] = []

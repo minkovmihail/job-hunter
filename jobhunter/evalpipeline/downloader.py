@@ -440,7 +440,7 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
         elif old and _cache_version_ok(old):
             merged[key] = old
 
-    # Download report (one entry per job in shortlist order).
+    # Download report (one entry per job in input order).
     success = failed = cached = 0
     for job in jobs:
         key = job_key(job)

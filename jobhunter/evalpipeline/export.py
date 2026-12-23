@@ -90,9 +90,10 @@ def export_decisions(jobs: list[dict[str, Any]],
         "rejected": out_dir / "location_rejected.json",
         "review": out_dir / "location_review.json",
     }
+    # No payload-level "source": jobs come from every stage-1 source and each
+    # record carries its own "source" field.
     for name, items in (("approved", approved), ("rejected", rejected), ("review", review)):
         write_json(paths[name], {
-            "source": "remotejobdaily",
             "generated_at": now_iso(),
             "count": len(items),
             "jobs": items,

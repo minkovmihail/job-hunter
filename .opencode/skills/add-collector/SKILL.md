@@ -168,8 +168,8 @@ Copy the structure of `jobhunter/collectors/jsgurujobs/collector.py` (or
 devbg). Steps: A fetch + date resolution + raw snapshot
 (`data/raw/<name>/latest.json`), C keyword matching, E deterministic filters
 (`apply_filters`), F `ingest` to SQLite, G `export_jobs` (all_jobs,
-keyword_matches, shortlist, rejected_jobs — note these files are **shared
-across sources**; the payload is overwritten per source, matching existing
+keyword_matches, rejected_jobs — note these files are **shared across
+sources**; the payload is overwritten per source, matching existing
 behavior), H `print_summary`. All writes atomic (temp file → rename).
 `run_pipeline` must not crash on a single bad job — the per-card skip rules
 in §4 apply end to end.

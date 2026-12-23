@@ -96,15 +96,20 @@ class TestExports(unittest.TestCase):
         self.assertIn("language", reason)
         self.assertIn("ambiguous language", reason)
 
-    def test_shortlist_never_modified(self):
+    def test_no_payload_level_source(self):
+        """Multi-source DB input: decision payloads carry no payload-level
+        'source' field; each job record keeps its own 'source'."""
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            shortlist = out / "shortlist.json"
-            jobs = [make_job("1")]
-            shortlist.write_text(json.dumps({"jobs": jobs}))
-            before = shortlist.read_text()
-            export_decisions(jobs, {}, {}, out)
-            self.assertEqual(shortlist.read_text(), before)
+            jobs = [make_job("1"), make_job("2")]
+            paths = export_decisions(jobs, {}, {}, out)
+            approved = json.loads(paths["approved"].read_text())
+            review = json.loads(paths["review"].read_text())
+        self.assertNotIn("source", approved)
+        self.assertNotIn("source", review)
+        # Each record preserves its own source field.
+        for record in approved["jobs"] + review["jobs"]:
+            self.assertEqual(record["source"], "remotejobdaily")
 
 
 if __name__ == "__main__":

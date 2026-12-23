@@ -44,7 +44,7 @@ echo 'export JOB_HUNTER_ROOT=/path/to/job-hunter' >> ~/.bashrc
 python3 scripts/update_jobs.py --list
 
 # Review your final job list
-cat data/processed/shortlist.json | python3 -m json.tool
+sqlite3 data/jobs.sqlite3 "SELECT source, title FROM jobs WHERE passed_filters=1 ORDER BY posted_at DESC"
 ```
 
 ## Pipeline Steps
@@ -100,16 +100,17 @@ Edit `config/filters.json` to customize your search:
 ## Output Files
 
 ### Primary Output (Your Job List)
+The SQLite database is the single source of truth for shortlisted jobs
+(jobs whose latest filter evaluation passed):
+
 ```
-data/processed/shortlist.json
+data/jobs.sqlite3
 ```
-Jobs that passed all filters.
 
 ### All Outputs
 ```
 data/processed/all_jobs.json          — All normalized jobs
 data/processed/keyword_matches.json   — Jobs matching include_keywords
-data/processed/shortlist.json         — Jobs passed all filters ⭐
 data/processed/rejected_jobs.json     — Rejected jobs with reasons
 data/raw/remotejobdaily/latest.json   — Raw dataset snapshot
 data/jobs.sqlite3                     — Complete history database
@@ -146,9 +147,11 @@ The SQLite database at `data/jobs.sqlite3` stores:
 
 ## Stage 2 — AI Evaluation (Location + Language + Profile Fit)
 
-After stage 1 produces `shortlist.json`, the second stage downloads each job's
-full description from the original job board and asks the configured AI model
-to evaluate it in three areas:
+After stage 1 stores its filter results in the SQLite database, the second
+stage reads the shortlisted jobs **directly from the database** (every job
+whose latest filter evaluation passed, across all sources), downloads each
+job's full description from the original job board, and asks the configured
+AI model to evaluate it in three areas:
 
 1. **Location restrictions** — residency, employment country, work
    authorization, remote-work region, timezone overlap — against your
@@ -170,9 +173,9 @@ The three sub-decisions are combined into one verdict per job: a job is
 **rejected** when any check is incompatible, goes to **review** when any is
 uncertain, and is **approved** only when all three are compatible.
 
-Stage 1 is never modified: `shortlist.json` is only read, never written by
-stage 2. No new filtering, fetching of RemoteJobDaily, or re-running of
-stage-1 logic happens here.
+Stage 1 is never modified: the database is opened read-only by stage 2.
+No new filtering, fetching of job boards, or re-running of stage-1 logic
+happens here.
 
 ```bash
 # Full run: download descriptions (8 concurrent workers) + AI evaluation
@@ -184,9 +187,9 @@ python3 scripts/evaluate_job_locations.py --skip-download --reevaluate
 # Force fresh downloads and fresh evaluations
 python3 scripts/evaluate_job_locations.py --refresh --reevaluate
 
-# Custom input/output
+# Custom database / output directory
 python3 scripts/evaluate_job_locations.py \
-  --input data/processed/shortlist.json \
+  --db data/jobs.sqlite3 \
   --output-dir data/processed \
   --workers 4
 ```
@@ -195,7 +198,7 @@ python3 scripts/evaluate_job_locations.py \
 
 | Flag | Effect |
 |------|--------|
-| `--input` | Shortlist JSON to read (default `data/processed/shortlist.json`) |
+| `--db` | SQLite database to read shortlisted jobs from (default `data/jobs.sqlite3`) |
 | `--output-dir` | Where all outputs are written (default `data/processed`) |
 | `--workers` | Download thread count (default 8) |
 | `--refresh` | Re-download all descriptions even if cached |
@@ -207,8 +210,9 @@ python3 scripts/evaluate_job_locations.py \
 
 ### How It Works
 
-**Phase 1 — concurrent download.** Descriptions are downloaded with a
-`ThreadPoolExecutor` (default 8 workers). A per-domain throttle (max 2
+**Phase 1 — concurrent download.** Shortlisted jobs are read from the
+database (read-only; newest-posted first) and their descriptions are
+downloaded with a `ThreadPoolExecutor` (default 8 workers). A per-domain throttle (max 2
 concurrent requests, 0.5 s minimum interval) keeps requests polite, and
 requests carry browser-style headers. The download is robust: temporary
 errors (HTTP 429, 5xx, timeouts, network errors) are retried up to 3 times

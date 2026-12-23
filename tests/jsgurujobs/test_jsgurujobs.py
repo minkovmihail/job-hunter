@@ -585,13 +585,8 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(kw["count"], 1)
         self.assertEqual(kw["jobs"][0]["source_id"], "796")
 
-        # Shortlist: job passes all filters (remote, worldwide, angular, fresh).
-        shortlist = self._read("data/processed/shortlist.json")
-        self.assertEqual(shortlist["count"], 1)
-        self.assertEqual(shortlist["jobs"][0]["source_id"], "796")
-        self.assertEqual(self._read("data/processed/rejected_jobs.json")["count"], 0)
-
-        # SQLite storage updated.
+        # SQLite storage updated: the job passes all filters (remote,
+        # worldwide, angular, fresh) and is stored as passed.
         db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
         try:
             rows = db.execute("SELECT source, source_id, passed_filters FROM jobs").fetchall()
@@ -615,7 +610,6 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(rejected["count"], 1)
         self.assertIn("outside_posting_age_window",
                       rejected["jobs"][0]["_rejection_reasons"])
-        self.assertEqual(self._read("data/processed/shortlist.json")["count"], 0)
 
     def test_no_keywords_configured_treats_all_as_matches(self):
         self.cfg["include_keywords"] = []

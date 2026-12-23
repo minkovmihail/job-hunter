@@ -14,6 +14,7 @@ from jobhunter.common.storage import (
     export_shortlist,
     ingest,
     parse_posted,
+    shortlisted_jobs,
 )
 
 
@@ -176,6 +177,47 @@ class TestIngestAndExport(unittest.TestCase):
             db = connect(db_path)
             db.close()
             self.assertTrue(db_path.exists())
+
+    def test_shortlisted_jobs_returns_only_passing(self):
+        now = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+        pass_cfg = _cfg()
+        fail_cfg = _cfg(exclude_companies=["example"])
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "db.sqlite"
+            ingest([_job()], pass_cfg, db, now)
+            ingest([_job(source_id="2", company="Example Co")], fail_cfg, db, now)
+            jobs = shortlisted_jobs(db)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["source_id"], "1")
+        self.assertEqual(jobs[0]["title"], "Python Engineer")
+
+    def test_shortlisted_jobs_newest_first(self):
+        old = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+        new = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "db.sqlite"
+            ingest([_job(source_id="old", posted_at="2026-12-01T05:33")],
+                   _cfg(), db, old)
+            ingest([_job(source_id="new", posted_at="2026-12-20T05:33")],
+                   _cfg(), db, new)
+            jobs = shortlisted_jobs(db)
+        self.assertEqual([j["source_id"] for j in jobs], ["new", "old"])
+
+    def test_shortlisted_jobs_does_not_create_db(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "missing.sqlite"
+            jobs = shortlisted_jobs(db)
+            self.assertEqual(jobs, [])
+            self.assertFalse(db.exists())
+
+    def test_shortlisted_jobs_is_read_only(self):
+        now = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "db.sqlite"
+            ingest([_job()], _cfg(), db, now)
+            before = db.read_bytes()
+            shortlisted_jobs(db)
+            self.assertEqual(db.read_bytes(), before)
 
 
 if __name__ == "__main__":

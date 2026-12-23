@@ -109,7 +109,6 @@ def run_pipeline(now: datetime | None = None) -> int:
     latest_snapshot_json = raw_dir / "latest.json"
     all_jobs_path = processed_dir / "all_jobs.json"
     keyword_matches_path = processed_dir / "keyword_matches.json"
-    shortlist_path = processed_dir / "shortlist.json"
     rejected_path = processed_dir / "rejected_jobs.json"
 
     now = now or datetime.now(timezone.utc)
@@ -207,7 +206,6 @@ def run_pipeline(now: datetime | None = None) -> int:
         export_jobs(root, NAME, now_iso, [
             (all_jobs_path, normalized_jobs, None),
             (keyword_matches_path, keyword_match_jobs, {"keywords": include_keywords}),
-            (shortlist_path, passed_jobs, None),
             (rejected_path, rejected_jobs, None),
         ])
     except Exception as exc:
@@ -227,7 +225,7 @@ def run_pipeline(now: datetime | None = None) -> int:
         rejection_reasons=rejection_reasons,
         export_paths=[
             latest_snapshot_json, all_jobs_path, keyword_matches_path,
-            shortlist_path, rejected_path,
+            rejected_path,
         ],
     )
 

@@ -21,12 +21,12 @@ class TestCommandLine(unittest.TestCase):
         self.assertFalse(args.skip_download)
         self.assertFalse(args.reevaluate)
         self.assertFalse(args.no_html)
-        self.assertTrue(args.input.endswith("shortlist.json"))
+        self.assertTrue(args.db.endswith("jobs.sqlite3"))
         self.assertTrue(args.llm_config.endswith("llm.json"))
 
     def test_overrides(self):
         args = parse_args(["--workers", "12", "--refresh", "--skip-download",
-                           "--reevaluate", "--no-html", "--input", "/tmp/in.json",
+                           "--reevaluate", "--no-html", "--db", "/tmp/jobs.sqlite3",
                            "--output-dir", "/tmp/out",
                            "--llm-config", "/tmp/llm.json"])
         self.assertEqual(args.workers, 12)
@@ -34,7 +34,7 @@ class TestCommandLine(unittest.TestCase):
         self.assertTrue(args.skip_download)
         self.assertTrue(args.reevaluate)
         self.assertTrue(args.no_html)
-        self.assertEqual(args.input, "/tmp/in.json")
+        self.assertEqual(args.db, "/tmp/jobs.sqlite3")
         self.assertEqual(args.output_dir, "/tmp/out")
         self.assertEqual(args.llm_config, "/tmp/llm.json")
 

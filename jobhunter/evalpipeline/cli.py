@@ -1,8 +1,12 @@
-"""Stage-2 CLI: shortlist input, description download, AI evaluation.
+"""Stage-2 CLI: database input, description download, AI evaluation.
 
 The repo root (config/, data/) is resolved from the ``JOB_HUNTER_ROOT``
 environment variable (see :mod:`jobhunter.root`), so the pipeline works
 from any working directory once the package is installed.
+
+Shortlisted jobs are read directly from the SQLite history database
+(``data/jobs.sqlite3``, rows whose latest filter evaluation passed);
+no shortlist JSON file is involved. The database is opened read-only.
 
 Exit codes:
   0  evaluation completed
@@ -18,6 +22,7 @@ from typing import Any
 
 from jobhunter.common.jobs import job_key
 from jobhunter.common.json_io import load_json
+from jobhunter.common.storage import shortlisted_jobs
 from jobhunter.root import ENV_VAR, RootError, require_root
 
 from .ai import AIClient
@@ -44,8 +49,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Download job descriptions and evaluate location restrictions with AI.",
     )
-    parser.add_argument("--input", default=str(root / "data" / "processed" / "shortlist.json"),
-                        help="Path to the shortlist JSON (default: data/processed/shortlist.json)")
+    parser.add_argument("--db", default=str(root / "data" / "jobs.sqlite3"),
+                        help="SQLite history database to read shortlisted jobs from (default: data/jobs.sqlite3)")
     parser.add_argument("--output-dir", default=str(root / "data" / "processed"),
                         help="Directory for all outputs (default: data/processed)")
     parser.add_argument("--workers", type=int, default=8,
@@ -77,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         code = exc.code
         return int(code) if isinstance(code, int) else 2
 
-    input_path = Path(args.input)
+    db_path = Path(args.db)
     out_dir = Path(args.output_dir)
     config_path = Path(args.config)
     llm_config_path = Path(args.llm_config)
@@ -86,16 +91,19 @@ def main(argv: list[str] | None = None) -> int:
     print("JOB HUNTER — AI EVALUATOR (STAGE 2)")
     print("=" * 70)
 
-    # Load shortlist (read-only; never modified).
-    data = load_json(input_path)
-    if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
-        print(f"ERROR: invalid shortlist file: {input_path}", file=sys.stderr)
+    # Load shortlisted jobs from the database (read-only; never modified).
+    if not db_path.exists():
+        print(f"ERROR: database not found: {db_path}", file=sys.stderr)
         return 1
-    jobs = data["jobs"]
+    try:
+        jobs = shortlisted_jobs(db_path)
+    except Exception as exc:
+        print(f"ERROR: could not read database {db_path}: {exc}", file=sys.stderr)
+        return 1
     if not jobs:
-        print("Shortlist is empty; nothing to do.")
+        print("No jobs passed filters in the database; nothing to do.")
         return 0
-    print(f"\nLoaded {len(jobs)} jobs from {input_path}")
+    print(f"\nLoaded {len(jobs)} shortlisted jobs from {db_path}")
 
     # Load location preferences.
     config = load_json(config_path)

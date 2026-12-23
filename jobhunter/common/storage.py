@@ -125,13 +125,26 @@ def ingest(jobs: list[dict[str, Any]], cfg: dict[str, Any], path: Path,
     return stats
 
 
-def export_shortlist(db_path: Path, out_path: Path) -> int:
-    db = connect(db_path)
+def shortlisted_jobs(db_path: Path) -> list[dict[str, Any]]:
+    """Jobs whose latest filter evaluation passed, newest-first.
+
+    Read-only; the database is never modified (and a missing database is
+    treated as empty). The job records are the exact normalized payloads
+    stage 1 stored in ``job_json``.
+    """
+    if not Path(db_path).exists():
+        return []
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
     try:
         rows = db.execute("SELECT job_json FROM jobs WHERE passed_filters=1 ORDER BY posted_at DESC,first_seen DESC").fetchall()
-        jobs = [json.loads(r["job_json"]) for r in rows]
+        return [json.loads(r["job_json"]) for r in rows]
     finally:
         db.close()
+
+
+def export_shortlist(db_path: Path, out_path: Path) -> int:
+    jobs = shortlisted_jobs(db_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return len(jobs)

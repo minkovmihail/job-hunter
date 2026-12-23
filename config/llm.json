@@ -1,9 +1,9 @@
 {
   "_comment": "Runtime LLM settings for stage 2 (scripts/evaluate_job_locations.py). Decoupled from opencode.json, which holds only development/agent settings. The endpoint must be OpenAI-compatible (/chat/completions). 'languages' and 'profile_description' are stage-2 check knobs: languages the candidate speaks (default [\"English\"]) and a free-text candidate profile the AI compares job descriptions against (default \"\" = profile check is uncertain).",
-  "provider": "janas",
-  "model": "qwen4-35b-a3b-gq4km",
-  "base_url": "http://127.0.0.1:8080/v1",
-  "api_key_env": null,
+  "provider": "openai",
+  "model": "openai/gpt-oss-120b",
+  "base_url": "https://api.groq.com/openai/v1",
+  "api_key_env": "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",
   "max_tokens": 2048,
   "temperature": 0.0,
   "timeout_seconds": 300,

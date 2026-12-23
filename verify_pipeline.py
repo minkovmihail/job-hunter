@@ -72,7 +72,6 @@ def main():
     print("\nOutput Files:")
     checks.append(check_file(ROOT / "data/processed/all_jobs.json", "All jobs"))
     checks.append(check_file(ROOT / "data/processed/keyword_matches.json", "Keyword matches"))
-    checks.append(check_file(ROOT / "data/processed/shortlist.json", "Shortlist"))
     checks.append(check_file(ROOT / "data/processed/rejected_jobs.json", "Rejected jobs"))
     
     print("\nDocumentation:")
