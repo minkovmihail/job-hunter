@@ -1,19 +1,10 @@
 """Shared collector pipeline scaffolding.
 
 The pieces every collector needs, so each collector.py only contains its
-site-specific steps:
-
-- :func:`print_step`: the ``[STEP] message`` pipeline progress line
-- :func:`run_collector`: the run() wrapper mapping exceptions to exit
-  codes (130 = interrupted, 1 = error with traceback for anything else)
-- :func:`load_config`: resolve config/filters.json under the repo root
-- :func:`apply_filters`: the deterministic-filter pass (passed / rejected
-  / rejection-reason tally)
-- :func:`export_jobs`: the STEP G JSON export (atomic writes + progress)
-- :func:`print_summary`: the STEP H run summary
-
-Console output is identical to the per-collector copies these replaced:
-labels and count lines are parameters, the fixed text is shared.
+site-specific steps: ``print_step``, ``run_collector`` (exception → exit
+code mapping), ``load_config``, ``apply_filters``, ``export_jobs`` (STEP
+G) and ``print_summary`` (STEP H). Console output is shared; labels and
+counts are parameters.
 """
 from __future__ import annotations
 

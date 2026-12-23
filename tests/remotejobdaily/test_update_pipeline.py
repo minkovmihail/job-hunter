@@ -1,17 +1,8 @@
-"""
-Comprehensive tests for the update_jobs.py pipeline.
+"""Comprehensive tests for the update_jobs.py pipeline.
 
-Covers:
-- Job extraction
-- Normalization
-- Deduplication
-- Search-index matching
-- Keyword matching
-- All deterministic filters
-- JSON export
-- Repeated executions without duplicate records
-- Error handling
-- File preservation on failures
+Covers: extraction, normalization, deduplication, search-index + keyword
+matching, deterministic filters, JSON export, repeated-execution idempotence,
+error handling, and file preservation on failures.
 """
 import json
 import tempfile
@@ -197,17 +188,16 @@ class TestSearchIndex(unittest.TestCase):
 
     def test_hits_for_prefix(self):
         """Find all hits for a query prefix."""
-        # Note: hits_for_prefix matches words that START WITH the prefix
+        # hits_for_prefix matches words that START WITH the prefix.
         shard = {
             "angular": "1,2,3",      # IDs: 1, 3, 6 (delta: 1, +2, +3)
             "angularjs": "4,5",      # IDs: 4, 9 (delta: 4, +5)
             "advanced": "6,7",       # IDs: 6, 13 (doesn't match "angular")
         }
         hits = hits_for_prefix(shard, "angular")
-        # "angular" matches: "angular" (1,3,6) and "angularjs" (4,9)
+        # "angular" matches (1,3,6) and "angularjs" (4,9); "advanced" does not.
         self.assertIn(1, hits)
         self.assertIn(9, hits)
-        # "advanced" does NOT start with "angular", so its IDs should not match
         self.assertNotIn(13, hits)
 
     @patch("jobhunter.remotejobdaily.search_index.ensure_query_shards")
@@ -220,16 +210,12 @@ class TestSearchIndex(unittest.TestCase):
             {"source_id": "2", "url": "https://example.com/2", "raw": {"n": 2, "t": "React Dev", "e": "Co"}},
         ]
         
-        # Use real shard directory with existing shards
-        # This test will use actual shard files if they exist
         try:
             ids, urls = matching_job_keys(jobs, ["angular"], ROOT / "data/raw/remotejobdaily/shards")
-            # Should complete without error if shards exist
             self.assertIsInstance(ids, set)
             self.assertIsInstance(urls, set)
         except FileNotFoundError:
-            # Shards don't exist, which is acceptable in test environment
-            pass
+            pass  # shards absent in test environment: acceptable
 
 
 class TestFilters(unittest.TestCase):
@@ -388,17 +374,15 @@ class TestStorage(unittest.TestCase):
             }
             config = {**self.base_config} if hasattr(self, 'base_config') else {}
             
-            # First ingestion
             stats1 = ingest([job], config, db_path, now)
             self.assertEqual(stats1["inserted"], 1)
             self.assertEqual(stats1["updated"], 0)
-            
-            # Second ingestion (should update, not insert)
+
+            # Second ingestion updates, not inserts.
             stats2 = ingest([job], config, db_path, now)
             self.assertEqual(stats2["inserted"], 0)
             self.assertEqual(stats2["updated"], 1)
-            
-            # Verify only one record exists
+
             with connect(db_path) as db:
                 count = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
                 self.assertEqual(count, 1)
@@ -427,14 +411,11 @@ class TestStorage(unittest.TestCase):
             
             config = {}
             
-            # First ingestion
             ingest([job], config, db_path, now1)
-            
-            # Update job and ingest again
+
             job["title"] = "Updated Title"
             ingest([job], config, db_path, now2)
-            
-            # Verify first_seen is preserved
+
             with connect(db_path) as db:
                 row = db.execute("SELECT first_seen, last_seen FROM jobs").fetchone()
                 first_seen = datetime.fromisoformat(row["first_seen"])

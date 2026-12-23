@@ -178,7 +178,6 @@ def extract_json_object(text: str) -> dict[str, Any]:
     """Extract the first balanced JSON object from model output, tolerating
     stray prose or Markdown fences."""
     text = text.strip()
-    # Strip Markdown fences if present
     fence = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL)
     if fence:
         text = fence.group(1).strip()
@@ -188,7 +187,6 @@ def extract_json_object(text: str) -> dict[str, Any]:
             return parsed
     except json.JSONDecodeError:
         pass
-    # Scan for a balanced {...} block
     start = text.find("{")
     if start == -1:
         raise ValueError("No JSON object found in AI response")
@@ -334,10 +332,9 @@ def validate_ai_response(raw: Any, description_text: str) -> dict[str, Any]:
     """Validate and normalize a parsed AI evaluation. Raises ValueError on
     structural problems. Evidence quotes are checked against the description.
 
-    The response carries three sub-checks (location, language, profile_fit);
-    the top-level decision is recomputed deterministically from them so a
-    model that contradicts its own sub-decisions cannot slip a rejection or
-    approval past the combination rule.
+    Carries three sub-checks (location, language, profile_fit); the
+    top-level decision is recomputed deterministically from them so a
+    model contradicting its own sub-decisions cannot slip through.
     """
     if not isinstance(raw, dict):
         raise ValueError("AI response is not a JSON object")
@@ -366,8 +363,8 @@ def validate_ai_response(raw: Any, description_text: str) -> dict[str, Any]:
 
     # Consistency checks between decision and restriction flag.
     if location["decision"] == "compatible" and has_restriction:
-        # Do not silently accept contradictions; normalize to a conservative
-        # uncertain result only when the model claims a restriction exists.
+        # Contradiction: model claims a restriction but says compatible;
+        # normalize to a conservative uncertain result for manual review.
         location["decision"] = "uncertain"
         location["note"] = (
             "Model reported a location restriction but decision 'compatible'; "

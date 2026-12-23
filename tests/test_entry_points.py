@@ -1,14 +1,8 @@
 """Entry-point ergonomics tests.
 
-Covers the failure modes that must never regress:
-
-- Missing/invalid JOB_HUNTER_ROOT must produce a clean one-line ERROR
-  message and exit 1 — never a raw Python traceback.
-- ``python3 -m jobhunter.runner`` / ``python3 -m jobhunter.evalpipeline.cli``
-  must actually execute (they have ``__main__`` guards).
-- The top-level wrapper scripts (run_update_jobs.sh,
-  run_evaluate_job_locations.sh) must set JOB_HUNTER_ROOT themselves and
-  work from any working directory.
+Covers: missing/invalid JOB_HUNTER_ROOT must give a clean ERROR + exit 1
+(never a traceback); ``python3 -m`` entry points must execute; the wrapper
+scripts must set JOB_HUNTER_ROOT and work from any working directory.
 """
 import os
 import subprocess
@@ -162,8 +156,8 @@ class TestWrapperScripts(unittest.TestCase):
             env=_env(strip_root=False, JOB_HUNTER_ROOT="/wrong/root"),
             cwd="/tmp",
         )
-        # If the wrapper leaked /wrong/root, the error message would say so;
-        # instead it must succeed at discovery (exit 2 = unknown collector).
+        # If the wrapper leaked /wrong/root the error message would say so;
+        # it must succeed at discovery (exit 2 = unknown collector).
         self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertNotIn("/wrong/root", proc.stderr)
 

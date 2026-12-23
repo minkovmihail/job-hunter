@@ -405,35 +405,6 @@ python3 -m unittest discover -s tests -v
 All tests should pass (no test makes real external HTTP or AI requests —
 all network and model interactions are mocked).
 
-## Troubleshooting
-
-### "Could not find embedded `const D = {...};` dataset"
-
-The website structure changed. Check:
-- The page at https://remotejobdaily.com/jobs still loads
-- The embedded dataset is present in page source
-- Update the parser in `jobhunter/remotejobdaily/source.py` if needed
-
-### "Failed to download search-index shards"
-
-Network or website issue:
-- Check your internet connection
-- Try again later
-- The pipeline will stop safely without corrupting previous data
-
-### "No jobs found"
-
-The page loaded but contains no jobs:
-- This is unusual and likely indicates a parsing issue
-- Check the HTML snapshot at `data/raw/remotejobdaily/jobs_snapshot.html`
-- Previous outputs are preserved on failure
-
-### Are previous outputs preserved after a failed run?
-
-Yes:
-- The pipeline never deletes existing files on failure
-- All writes are atomic (temp file → rename)
-- Database state is preserved even if export fails
 
 ## Project Structure
 
@@ -552,12 +523,6 @@ This implementation:
 ✅ Exports JSON with atomic writes  
 ✅ Tracks job history with deduplication  
 ✅ Downloads job descriptions concurrently and evaluates location restrictions, language requirements, and profile fit with the configured AI model (stage 2, refactored into the `jobhunter.evalpipeline` package)
-
-This implementation does NOT:
-
-❌ Run automatically on a schedule  
-❌ Fetch full job descriptions in stage 1 (stage 2 does this separately)  
-❌ Compare jobs against a CV (the profile check uses a free-text profile description, not a full CV)  
 
 ## License
 

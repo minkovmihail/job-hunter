@@ -1,11 +1,6 @@
 """Shared helpers for the split stage-2 evaluator tests (test_eval_*.py).
 
-Mirrors the helpers that lived at the top of the original
-tests/test_evaluate_job_locations.py. All HTTP and AI interactions remain
-mocked; no real external requests are made.
-
-The package under test is imported through the installed ``jobhunter``
-package: the modules are reached as ``jobhunter.evalpipeline.*``.
+All HTTP and AI interactions are mocked; no real external requests.
 """
 import http.client
 import threading
@@ -62,9 +57,7 @@ from jobhunter.evalpipeline.extractor import ExtractionError, extract_descriptio
 from jobhunter.evalpipeline.report import write_html_report
 
 
-# ---------------------------------------------------------------------------
 # Helpers: fake HTTP
-# ---------------------------------------------------------------------------
 
 class FakeResponse:
     """Mimics the object returned by urllib.request.urlopen."""

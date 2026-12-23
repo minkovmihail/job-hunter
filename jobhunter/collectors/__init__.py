@@ -1,26 +1,10 @@
 """Collector discovery, contract, and runner utilities.
 
 A collector lives in ``jobhunter/collectors/<name>/`` and must provide a
-collector.py module that exposes:
-
-- ``NAME``: str, the collector's name (must match its folder name)
-- ``run() -> int``: entry point returning an exit code (0 = success)
-
-The module contract is intentionally minimal so future collectors (other job
-boards) can be added without touching the runner.
-
-Collectors are loaded as real submodules of this package
-(``jobhunter.collectors.<name>.collector``) via importlib.import_module, so
-their internal imports are always package-relative and never rely on
-sys.path manipulation.
-
-The one documented exception is ``COLLECTORS_DIR``: it may be repointed at a
-different directory (the test suite does this with a temp directory to prove
-out-of-tree collectors work). In that case the collector module is loaded
-with importlib.util.spec_from_file_location and a synthetic module name
-(``jobhunter_collectors.<name>``) that never exists on the path, so the
-collector's own ``jobhunter.*`` imports still resolve through the installed
-package.
+collector.py module exposing ``NAME`` (str, matches folder name) and
+``run() -> int`` (exit code, 0 = success). Collectors are loaded as real
+submodules so their imports are package-relative; the fallback path
+(COLLECTORS_DIR repointed) loads from file under a synthetic name.
 """
 from __future__ import annotations
 
@@ -64,15 +48,14 @@ def load_collector(name: str) -> ModuleType:
             f"Unknown collector '{name}'. Available collectors: {found}"
         )
 
-    # Fast path: collectors inside this package are loaded as real submodules
-    # so their relative imports can never shadow global names.
+    # Fast path: collectors inside this package are loaded as real
+    # submodules so their relative imports can never shadow global names.
     try:
         module = importlib.import_module(f"{__name__}.{name}.collector")
     except (ImportError, ModuleNotFoundError) as exc:
         # Fallback (e.g. COLLECTORS_DIR repointed at a temp directory): load
-        # the module from its file under a synthetic name that does not exist
-        # on the import path, so the collector's own jobhunter.* imports
-        # still resolve through the installed package.
+        # from file under a synthetic name that does not exist on the import
+        # path, so the collector's jobhunter.* imports still resolve.
         info = next(i for i in discover_collectors() if i.name == name)
         module = _load_module_from_file(info.path / "collector.py", name)
 

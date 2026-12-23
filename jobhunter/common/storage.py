@@ -1,11 +1,9 @@
 """Shared storage: deterministic job evaluation, SQLite storage, export.
 
-Semantics unchanged from the original module these functions were moved
-from: the deterministic filter evaluation, dedup key, SQLite upsert and
-shortlist export are generic pipeline logic used by every collector.
-
-Keyword matching is title + employer only (RemoteJobDaily's direct-text
-search semantics); location and category are separate filters.
+Generic pipeline logic used by every collector: filter evaluation, dedup
+key, SQLite upsert, and shortlist export. Keyword matching is title +
+employer only (RemoteJobDaily's direct-text search semantics); location
+and category are separate filters.
 """
 from __future__ import annotations
 
@@ -45,8 +43,8 @@ def evaluate(job: dict[str, Any], cfg: dict[str, Any],
              index_match_urls: set[str] | None = None) -> list[str]:
     now = now or datetime.now(timezone.utc)
     reasons: list[str] = []
-    # RemoteJobDaily's direct-text search checks title + employer only (j.k).
-    # Location and category are separate UI filters, not keyword-search fields.
+    # Keyword search checks title + employer only; location and category
+    # are separate UI filters, not keyword-search fields.
     hay = " ".join(str(job.get(k) or "") for k in ("title", "company")).casefold()
     inc = [str(x).casefold() for x in cfg.get("include_keywords", []) if str(x).strip()]
     source_id = job.get("source_id")

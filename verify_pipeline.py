@@ -35,7 +35,6 @@ def main():
     
     checks = []
     
-    # Check scripts
     print("Scripts:")
     checks.append(check_file(ROOT / "run_update_jobs.sh", "Collector runner wrapper"))
     checks.append(check_file(ROOT / "run_evaluate_job_locations.sh", "Location evaluator wrapper"))
@@ -48,12 +47,10 @@ def main():
     checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/validate_search.py", "Search validation"))
     checks.append(check_file(ROOT / "scripts/collectors/remotejobdaily/site_search_sim.js", "Site-JS parity simulator"))
 
-    # Check configuration
     print("\nConfiguration:")
     checks.append(check_file(ROOT / "config/filters.json", "Filter configuration"))
     checks.append(check_file(ROOT / "config/llm.json", "LLM runtime configuration"))
 
-    # Check source code
     print("\nSource Code:")
     checks.append(check_file(ROOT / "jobhunter/remotejobdaily/source.py", "Data source"))
     checks.append(check_file(ROOT / "jobhunter/remotejobdaily/search_index.py", "Search index"))
@@ -62,26 +59,22 @@ def main():
     checks.append(check_file(ROOT / "jobhunter/collectors/jobgether/collector.py", "Jobgether collector"))
     checks.append(check_file(ROOT / "jobhunter/evalpipeline/cli.py", "Stage-2 evaluator CLI"))
 
-    # Check tests
     print("\nTests:")
     checks.append(check_file(ROOT / "tests/remotejobdaily/test_update_pipeline.py", "Pipeline tests"))
     checks.append(check_file(ROOT / "tests/remotejobdaily/test_search_index.py", "Search index tests"))
     checks.append(check_file(ROOT / "tests/remotejobdaily/test_pipeline.py", "Pipeline tests"))
     
-    # Check data files
     print("\nData Files:")
     checks.append(check_file(ROOT / "data/jobs.sqlite3", "SQLite database"))
     checks.append(check_file(ROOT / "data/raw/remotejobdaily/jobs_snapshot.html", "HTML snapshot"))
     checks.append(check_file(ROOT / "data/raw/remotejobdaily/latest.json", "Latest dataset"))
     
-    # Check output files
     print("\nOutput Files:")
     checks.append(check_file(ROOT / "data/processed/all_jobs.json", "All jobs"))
     checks.append(check_file(ROOT / "data/processed/keyword_matches.json", "Keyword matches"))
     checks.append(check_file(ROOT / "data/processed/shortlist.json", "Shortlist"))
     checks.append(check_file(ROOT / "data/processed/rejected_jobs.json", "Rejected jobs"))
     
-    # Check documentation
     print("\nDocumentation:")
     checks.append(check_file(ROOT / "README.md", "README"))
     

@@ -1,21 +1,9 @@
 """Pretty HTML report of stage-2 location-evaluation decisions.
 
-Reads the ``location_approved.json`` / ``location_review.json`` /
-``location_rejected.json`` decision files and renders a single self-contained
-HTML page with three sections (Approved / Review / Rejected). Each section is
-a table with one row per job:
-
-  title (hyperlink to the job URL) | posted_at | company | source | category
-
-The review table adds a final ``reason`` column (the job's ``review_reason``:
-``uncertain``, an AI error, or a missing description).
-
-Rows in every section are sorted by ``posted_at`` with newest on top; jobs
-with an unparseable or missing timestamp sink to the bottom (tie-broken by
-job URL for stability).
-
-The page is self-contained (inline CSS, no external assets) and escapes every
-value it renders. Writes are atomic like every other export in the pipeline.
+Reads the location_approved/review/rejected decision JSON files and renders
+a self-contained HTML page (inline CSS, escaped values, atomic write) with
+three sections. Rows are sorted by ``posted_at`` newest-first; unparseable
+timestamps sink to the bottom (tie-broken by URL).
 """
 from __future__ import annotations
 
@@ -279,12 +267,8 @@ def write_html_report(out_dir: Path,
                       rejected_path: Path | None = None) -> Path:
     """Render results.html from the three decision JSON files in ``out_dir``.
 
-    Decision files default to ``location_approved.json`` /
-    ``location_review.json`` / ``location_rejected.json`` inside ``out_dir``
-    (legacy names kept: the AI verdict now covers location + language +
-    profile fit). Missing or unreadable files render as empty sections (with
-    a warning on stderr) instead of failing the report. The write is atomic
-    and returns the report path.
+    Missing or unreadable files render as empty sections (with a warning on
+    stderr). The write is atomic and returns the report path.
     """
     out_dir = Path(out_dir)
     approved_path = approved_path or out_dir / "location_approved.json"

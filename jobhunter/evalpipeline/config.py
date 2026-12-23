@@ -57,9 +57,8 @@ def load_candidate_profile(ai_config: dict[str, Any]) -> dict[str, Any]:
     """Extract the language + profile-fit check preferences from config/llm.json.
 
     Returns ``{"languages": [...], "profile_description": str}`` plus a hash
-    used for evaluation-cache invalidation. Missing keys fall back to the
-    defaults (English only, no profile description) so existing config files
-    keep working; values are never invented beyond the defaults.
+    for cache invalidation. Missing keys fall back to the defaults (English
+    only, no profile); values are never invented beyond the defaults.
     """
     raw_languages = ai_config.get("languages")
     if raw_languages is None:
@@ -120,17 +119,11 @@ class AIConfigError(Exception):
 
 
 def resolve_ai_config(root: Path, llm_config_path: Path | None = None) -> dict[str, Any]:
-    """Resolve the AI model/endpoint from config/llm.json.
-
-    Runtime settings are decoupled from development settings (opencode.json):
-    the evaluator reads ONLY config/llm.json. No API key is invented or
-    hardcoded: when the endpoint requires one, the config names the
-    environment variable that holds it (``api_key_env``).
-
-    ``llm_config_path`` overrides the default ``root/config/llm.json``
-    (used by tests and the ``--llm-config`` CLI flag). The stage-2 check
-    knobs ``languages`` and ``profile_description`` are passed through raw;
-    their validation/defaults live in load_candidate_profile().
+    """Resolve the AI model/endpoint from config/llm.json (the ONLY runtime
+    LLM source; opencode.json is never consulted). No API key is invented:
+    when the endpoint requires one, ``api_key_env`` names the environment
+    variable holding it. ``llm_config_path`` overrides the default
+    ``root/config/llm.json`` (tests + --llm-config).
     """
     cfg_path = llm_config_path or root / "config" / "llm.json"
     cfg = load_json(cfg_path)
@@ -165,7 +158,7 @@ def resolve_ai_config(root: Path, llm_config_path: Path | None = None) -> dict[s
     api_key = os.environ.get(api_key_env) if api_key_env else None
 
     # Stage-2 check knobs (languages + candidate profile). Kept raw here;
-    # the full validation/defaults happen in load_candidate_profile().
+    # validation/defaults happen in load_candidate_profile().
     raw_languages = cfg.get("languages")
     if raw_languages is not None:
         if not isinstance(raw_languages, list):

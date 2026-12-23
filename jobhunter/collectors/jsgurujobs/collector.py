@@ -2,44 +2,12 @@
 """
 jsgurujobs.com collector: fetch, normalize, filter, store, and export.
 
-Implements the collector module contract used by scripts/update_jobs.py:
-
-- NAME: str, the collector name (matches this folder's name)
-- run() -> int: entry point returning an exit code (0 = success)
-
-Site-specific behavior (verified by manual exploration; see fetcher.py and
-parser.py docstrings):
-
-- Listing pages at /jobs?search=<keyword>&work_mode=remote&remote_region=worldwide
-  are server-rendered HTML, 10 jobs per page, paginated via ?page=N. The
-  paginator reports "Showing 1 to 10 of 62 results".
-- The site's free-text `search` parameter matches title, company, skills,
-  and description text, so each configured include_keyword is searched
-  separately (OR logic across keywords) and results are unioned by job ID.
-- Fixed request parameters: work_mode=remote and remote_region=worldwide
-  (per user decision). The site also exposes country/type parameters, but
-  filters.json has no equivalents for them, so they stay unset.
-- Job cards carry only a relative posted date ("5 hours ago"). Detail pages
-  carry an exact date-only "Posted" value. Jobs whose relative date could
-  plausibly fall inside the posted_within_days window ("N hours ago",
-  "just now", or unparseable) get one detail-page fetch to resolve the
-  exact date; unambiguously stale jobs are not fetched.
-- Pagination stops when a card is older than posted_within_days or the
-  final page (paginator total) is reached.
-- No salary/seniority/company parameters exist on the site, so those
-  filters.json properties are applied locally after fetching (filters.py),
-  reusing the shared pipeline.evaluate() logic.
-
-Pipeline steps (A–H), mirroring the remotejobdaily collector:
-- A. Fetch listing pages per keyword + resolve exact posted dates
-- C. Apply keyword matching
-- E. Apply deterministic filters
-- F. Deduplicate and update SQLite storage
-- G. Export JSON outputs atomically
-- H. Print run summary
-
-Writes are atomic (temp file → rename); previous outputs are preserved on
-failure. Exit codes: 0 = success, 1 = pipeline error, 130 = interrupted.
+Honors the collector contract (NAME + run() -> int). Listing pages are
+server-rendered HTML at /jobs?search=<keyword>&work_mode=remote&
+remote_region=worldwide, 10 per page, newest-first. Cards carry only
+relative posted dates, so ambiguous jobs get one detail-page fetch to
+resolve the exact date. All other filters are applied locally (filters.py).
+Writes are atomic; exit codes: 0 = success, 1 = error, 130 = interrupted.
 """
 from __future__ import annotations
 
@@ -60,10 +28,7 @@ from jobhunter.common.pipeline import (
 from jobhunter.common.storage import ingest
 from jobhunter.root import require_root
 
-# Shared helpers (site-agnostic), then sibling modules.
 from jobhunter.common.dates import estimate_posted_at, needs_detail_fetch
-
-# Sibling modules, imported relatively so they can never shadow global names.
 from .fetcher import (
     build_detail_url,
     build_search_url,
@@ -97,12 +62,9 @@ MAX_PAGES_PER_KEYWORD = 100
 def _normalize_job(card: dict[str, Any]) -> dict[str, Any]:
     """Convert a parsed listing card into the shared job schema.
 
-    Field names match the remotejobdaily normalized schema (source,
-    source_id, title, company, url, location, category, regions,
-    posted_at, salary_text, salary_value, seniority, contract, ...) so the
-    shared pipeline.evaluate()/ingest() work unchanged. Extra
-    jsgurujobs-specific fields (skills, work_format, posted_text,
-    description) are kept for downstream consumers.
+    Field names match the remotejobdaily schema so the shared
+    pipeline.evaluate()/ingest() work unchanged; jsgurujobs-specific extras
+    (skills, work_format, posted_text, description) are kept.
     """
     return {
         "source": NAME,
@@ -129,14 +91,10 @@ def _normalize_job(card: dict[str, Any]) -> dict[str, Any]:
 def _estimate_posted_at(job: dict[str, Any], now: datetime) -> str | None:
     """Estimate an ISO posted_at from the card's relative date text.
 
-    Delegates to the shared :func:`jobhunter.common.dates.estimate_posted_at`
-    with this site's relative-date parser. Used for jobs whose relative age
-    is unambiguously outside the window (age >= 1 day): rather than fetching
-    every stale job's detail page, we estimate ``now - age`` (floored to the
-    day, matching the site's date-only detail dates). The estimate is only
-    used for accurate rejection reasons (outside_posting_age_window vs
-    posting_date_unknown); exact dates are still fetched for ambiguous jobs
-    via _resolve_posted_date.
+    Delegates to the shared estimate_posted_at() with this site's
+    relative-date parser. Used for jobs unambiguously outside the age
+    window, so stale jobs get accurate rejection reasons without a
+    detail-page fetch.
     """
     return estimate_posted_at(job, now, parse_relative_age_days)
 
@@ -144,19 +102,10 @@ def _estimate_posted_at(job: dict[str, Any], now: datetime) -> str | None:
 def _needs_detail_fetch(job: dict[str, Any]) -> bool:
     """True when a collected job needs a detail-page fetch for its date.
 
-    Delegates to the shared :func:`jobhunter.common.dates.needs_detail_fetch`
-    with this site's relative-date parser. The listing card only has a
-    relative date. A job is fetched when the relative date cannot decide
-    the age window:
-
-    - posted_at is still None and no relative text exists → unknown date;
-    - the relative age is under one day ("5 hours ago", "just now") → the
-      exact date could fall inside or outside the window;
-    - the relative text is unparseable.
-
-    Unambiguously stale jobs (age >= 1 day) skip the fetch; their
-    posted_at is estimated from the relative text instead (accurate enough
-    to produce an outside_posting_age_window rejection).
+    Delegates to the shared needs_detail_fetch() with this site's
+    relative-date parser. Fetches only when the relative date cannot
+    decide the age window: unknown date, age under one day ("5 hours
+    ago", "just now"), or unparseable text.
     """
     return needs_detail_fetch(job, parse_relative_age_days)
 
@@ -197,10 +146,9 @@ def run() -> int:
 def run_pipeline(now: datetime | None = None) -> int:
     """Execute all pipeline steps in order.
 
-    ``now`` overrides the current UTC time used for posting-age decisions
-    (stale-card crawl stops, estimated dates, filter evaluation); it
-    defaults to ``datetime.now(timezone.utc)`` and exists so tests can
-    evaluate the pipeline against a fixed clock.
+    ``now`` overrides the current UTC time used for posting-age decisions;
+    it defaults to ``datetime.now(timezone.utc)`` so tests can use a fixed
+    clock.
     """
     print("\n" + "=" * 70)
     print("JOB HUNTER — JSGURUJOBS UPDATE PIPELINE")
@@ -212,12 +160,10 @@ def run_pipeline(now: datetime | None = None) -> int:
     if config is None:
         return 1
 
-    # Paths
     raw_dir = root / "data" / "raw" / "jsgurujobs"
     processed_dir = root / "data" / "processed"
     db_path = root / "data" / "jobs.sqlite3"
 
-    # Output files
     latest_snapshot_json = raw_dir / "latest.json"
     all_jobs_path = processed_dir / "all_jobs.json"
     keyword_matches_path = processed_dir / "keyword_matches.json"
@@ -227,9 +173,6 @@ def run_pipeline(now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     now_iso = now.isoformat()
 
-    # -------------------------------------------------------------------------
-    # STEP A: Fetch listings (one search request per keyword, OR logic)
-    # -------------------------------------------------------------------------
     print_step("A", "Fetching jsgurujobs listings...")
 
     jobs_by_id: dict[str, dict[str, Any]] = {}
@@ -302,9 +245,6 @@ def run_pipeline(now: datetime | None = None) -> int:
         f"✓ Collected {len(normalized_jobs)} unique job(s) from {len(keywords)} search(es)",
     )
 
-    # -------------------------------------------------------------------------
-    # STEP C: Apply keyword matching
-    # -------------------------------------------------------------------------
     print_step("C", "Applying keyword matching...")
 
     if include_keywords:
@@ -318,9 +258,6 @@ def run_pipeline(now: datetime | None = None) -> int:
         print_step("C", "No include keywords configured; all jobs treated as keyword matches")
         keyword_match_jobs = normalized_jobs
 
-    # -------------------------------------------------------------------------
-    # STEP E: Apply deterministic filters
-    # -------------------------------------------------------------------------
     print_step("E", "Applying deterministic filters...")
 
     passed_jobs, rejected_jobs, rejection_reasons = apply_filters(
@@ -331,18 +268,12 @@ def run_pipeline(now: datetime | None = None) -> int:
     print_step("E", f"✓ {len(passed_jobs)} jobs passed all filters")
     print_step("E", f"✓ {len(rejected_jobs)} jobs rejected")
 
-    # -------------------------------------------------------------------------
-    # STEP F: Deduplicate and update storage
-    # -------------------------------------------------------------------------
     print_step("F", "Deduplicating and updating SQLite database...")
 
     stats = ingest(normalized_jobs, config, db_path, now)
 
     print_step("F", f"✓ Inserted {stats['inserted']} new jobs, updated {stats['updated']} existing jobs")
 
-    # -------------------------------------------------------------------------
-    # STEP G: Export JSON files
-    # -------------------------------------------------------------------------
     print_step("G", "Exporting JSON files...")
 
     try:
@@ -357,9 +288,6 @@ def run_pipeline(now: datetime | None = None) -> int:
         print_step("G", f"✗ Export failed: {exc}", file=sys.stderr)
         return 1
 
-    # -------------------------------------------------------------------------
-    # STEP H: Print summary
-    # -------------------------------------------------------------------------
     print_summary(
         root,
         source_label="jsgurujobs.com",
@@ -383,18 +311,11 @@ def run_pipeline(now: datetime | None = None) -> int:
 def _crawl_keyword(keyword: str, now: datetime, config: dict[str, Any]) -> list[dict[str, Any]]:
     """Fetch listing pages for one keyword; return parsed cards.
 
-    Site-specific pagination logic:
-
-    - The first request decides the total page count from the paginator
-      ("Showing 1 to 10 of 62 results"); 10 cards per page.
-    - The site lists newest-first, so pagination stops at the first card
-      whose relative date is older than posted_within_days (every later
-      card is older too) or after the final page.
-    - Pages beyond the last render a "No jobs found" empty state with zero
-      cards, which also ends the crawl.
-
-    Raises FetchError only when the *first* page fails after retries;
-    later-page failures are logged and end the crawl gracefully.
+    The first request decides the total page count from the paginator
+    ("Showing 1 to 10 of 62 results"); 10 cards per page. The site lists
+    newest-first, so pagination stops at the first stale card or the
+    final page. Raises FetchError only when the *first* page fails after
+    retries; later-page failures are logged and end the crawl.
     """
     url = build_search_url(keyword, work_mode=WORK_MODE, remote_region=REMOTE_REGION, page=1)
     html = fetch_text(url, throttle=THROTTLE)  # raises FetchError after retries
@@ -439,8 +360,8 @@ def _crawl_keyword(keyword: str, now: datetime, config: dict[str, Any]) -> list[
 def _is_too_old(card: dict[str, Any], now: datetime, config: dict[str, Any]) -> bool:
     """True when a listing card's relative date is older than the window.
 
-    Cards with an unparseable or missing date are not treated as stale (the
-    deterministic evaluate() pass rejects them as posting_date_unknown).
+    Cards with an unparseable or missing date are not stale (the
+    deterministic pass rejects them as posting_date_unknown).
     """
     days = config.get("posted_within_days")
     if days is None:

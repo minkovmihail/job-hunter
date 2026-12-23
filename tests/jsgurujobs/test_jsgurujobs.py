@@ -1,17 +1,10 @@
 """Unit tests for the jsgurujobs.com collector.
 
-Covers the site-specific pieces that must stay in sync with the real
-jsgurujobs.com pages (verified by manual exploration):
-
-- ``fetcher``: URL building + paginator-total parsing
-- ``parser``: listing-card parsing, relative-date conversion, detail-page
-  parsing (fixture HTML mirrors the server-rendered site markup)
-- ``filters``: keyword gate semantics (site search includes skills) and
-  the delegation to the shared deterministic evaluate()
-- ``collector``: card normalization, detail-fetch decisions, stale-date
-  estimation, pagination stop conditions, and a full end-to-end
-  ``run_pipeline()`` against a temporary repo root with a stubbed
-  ``fetch_text`` (no network access).
+Covers fetcher URL/paginator parsing, parser listing/relative-date/
+detail parsing, filters keyword-gate semantics, and collector
+normalization, detail-fetch decisions, pagination stop conditions, and
+end-to-end run_pipeline() against a temp repo root with a stubbed
+fetch_text (no network access).
 """
 from __future__ import annotations
 
@@ -57,9 +50,7 @@ from jobhunter.collectors.jsgurujobs.parser import (
 NOW = datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc)
 
 
-# ---------------------------------------------------------------------------
 # HTML fixtures mirroring the real site markup (see parser.py docstring).
-# ---------------------------------------------------------------------------
 
 def _card(job_id: str, title: str = "Senior Angular Developer",
           company: str = "Acme Corp", location: str = "Poland (Remote)",
@@ -120,9 +111,7 @@ def _detail(job_id: str = "796", title: str = "Senior Angular Developer",
 </main>'''
 
 
-# ---------------------------------------------------------------------------
 # fetcher.py — URL building and paginator parsing
-# ---------------------------------------------------------------------------
 
 class TestFetcher(unittest.TestCase):
     def test_build_listing_url_omits_empty_params(self):
@@ -165,9 +154,7 @@ class TestFetcher(unittest.TestCase):
         self.assertIsNone(parse_total_results("No jobs found"))
 
 
-# ---------------------------------------------------------------------------
 # parser.py — listing cards, relative dates, detail pages
-# ---------------------------------------------------------------------------
 
 class TestParseListing(unittest.TestCase):
     def test_parse_card_fields(self):
@@ -263,9 +250,7 @@ class TestParseDetail(unittest.TestCase):
         self.assertEqual(detail, {"title": "Only a title"})
 
 
-# ---------------------------------------------------------------------------
 # filters.py — keyword gate + shared-evaluate delegation
-# ---------------------------------------------------------------------------
 
 def _job(**overrides):
     job = {
@@ -298,8 +283,8 @@ class TestKeywordMatches(unittest.TestCase):
         self.assertTrue(keyword_matches(_job(), ["ACME"]))
 
     def test_skills_match_wins_over_shared_evaluate(self):
-        # Site search covers skills; the shared evaluate() (title+company
-        # only) must not reject a skills-only match.
+        # Site search covers skills; the shared evaluate() must not reject
+        # a skills-only match.
         job = _job(title="Backend Engineer", company="OtherCo", skills=["React Native"])
         self.assertTrue(keyword_matches(job, ["react"]))
         cfg = {"include_keywords": ["react"], "posted_within_days": 2}
@@ -348,9 +333,7 @@ class TestEvaluateJsgurujobs(unittest.TestCase):
         self.assertIn("posting_date_unknown", evaluate_jsgurujobs(job, cfg, NOW))
 
 
-# ---------------------------------------------------------------------------
 # collector.py — normalization, date resolution, crawl helpers
-# ---------------------------------------------------------------------------
 
 class TestCollectorHelpers(unittest.TestCase):
     def test_normalize_job_maps_shared_schema(self):
@@ -461,8 +444,7 @@ class TestCrawlKeyword(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
 
     def test_pagination_stops_at_stale_card(self):
-        # Newest-first: page 2 has a card older than the 2-day window, so
-        # the crawl must stop without fetching page 3.
+        # Newest-first: a stale page-2 card must stop the crawl (no page 3).
         self.pages[1] = _listing([_card("1", posted_text="1 day ago")], total=12)
         self.pages[2] = _listing([_card("2", posted_text="5 days ago")], total=12)
         self.pages[3] = _listing([_card("3", posted_text="1 day ago")], total=12)
@@ -511,9 +493,7 @@ class TestCrawlKeyword(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
 
 
-# ---------------------------------------------------------------------------
 # collector.run_pipeline — end-to-end against a temp repo root
-# ---------------------------------------------------------------------------
 
 class TestRunPipeline(unittest.TestCase):
     def setUp(self):
@@ -623,8 +603,8 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(self._read("data/processed/all_jobs.json")["count"], 1)
 
     def test_stale_job_is_rejected_without_detail_fetch(self):
-        # "5 days ago" is unambiguously outside the 2-day window: no detail
-        # fetch, and the rejection reason comes from the estimated date.
+        # "5 days ago" is outside the 2-day window: no detail fetch; the
+        # rejection reason comes from the estimated date.
         card = _card("797", posted_text="5 days ago")
         pages = {1: _listing([card], total=1)}
         code, calls = self._run(pages)

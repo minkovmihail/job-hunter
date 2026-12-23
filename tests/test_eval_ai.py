@@ -47,8 +47,7 @@ class TestAIResponseValidation(unittest.TestCase):
             "reasoning": "Location restriction present.",
             "confidence": 0.95,
         }
-        # Apply overrides: top-level keys or "location"/"language"/"profile_fit"
-        # sub-dicts (merged).
+        # Apply overrides: top-level keys or check sub-dicts (merged).
         for key, value in overrides.items():
             if key in ("location", "language", "profile_fit"):
                 resp[key].update(value)
@@ -141,8 +140,8 @@ class TestAIResponseValidation(unittest.TestCase):
         self.assertEqual(out["decision"], "compatible")
 
     def test_model_top_level_contradiction_overridden(self):
-        # Model says compatible at top level but reports an incompatible
-        # language check; the computed decision must win.
+        # Model says compatible at top level but an incompatible language
+        # check: the computed decision must win.
         resp = self.base(decision="compatible",
                          language={"decision": "incompatible"})
         out = ai.validate_ai_response(resp, self.DESC)

@@ -2,49 +2,12 @@
 """
 jobgether.com collector: fetch, normalize, filter, store, and export.
 
-Implements the collector module contract used by scripts/update_jobs.py:
-
-- NAME: str, the collector name (matches this folder's name)
-- run() -> int: entry point returning an exit code (0 = success)
-
-Site-specific behavior (verified against the live API; see fetcher.py and
-parser.py docstrings):
-
-- The HTML search page is behind a Cloudflare challenge (HTTP 403 for
-  direct fetches), so this collector uses the site's official public
-  JSON API (https://jobgether.com/astroapi/ai/jobs.json,
-  robots.txt-allowed, documented at /developers). It returns a compact
-  offer schema with the exact postedAt timestamp — no detail pages are
-  fetched (offer pages are Cloudflare-protected anyway).
-- One API request per configured include_keyword (OR logic across
-  keywords), unioned by offer id; sort=date (newest-first), 25 offers
-  per page, pages 1-10 (server-enforced), so at most 250 offers per
-  keyword. The API has no total counter: hasMore/empty pages end the
-  crawl.
-- When posted_within_days is configured within the API's supported 1-90
-  day range, the crawl sends it as the server-side postedWithin filter
-  (user decision); otherwise the crawl stops at the first offer older
-  than the window on pages 2+.
-- includeHybrid / remoteType=hybrid consistently return HTTP 504 (server
-  timeout), so the API default (Full Remote only) is used (user decision).
-- Every job is Full Remote: location is always "Remote" (user decision)
-  and the offer's geographic string is preserved under location_geo /
-  raw. Regions are derived from the location's first geo token (continent):
-  "Europe, ..." → ["Europe"], "Anywhere, ..." → ["Worldwide"].
-- The API's keyword search matches title, company, and job functions
-  (role tags), so skills feed the deterministic include-keyword gate
-  (keyword_matches) like the other skills-aware collectors.
-
-Pipeline steps (A–H), mirroring the jsgurujobs/devbg collectors:
-- A. Fetch API pages per keyword + normalize + raw snapshot
-- C. Apply keyword matching
-- E. Apply deterministic filters
-- F. Deduplicate and update SQLite storage
-- G. Export JSON outputs atomically
-- H. Print run summary
-
-Writes are atomic (temp file → rename); previous outputs are preserved on
-failure. Exit codes: 0 = success, 1 = pipeline error, 130 = interrupted.
+Honors the collector contract (NAME + run() -> int). The HTML site is
+Cloudflare-protected, so this collector uses the site's official public
+JSON API (one request per include_keyword, OR logic, newest-first). The
+API returns exact postedAt timestamps, so no detail pages are fetched.
+Every offer is Full Remote → location "Remote" (user decision). Writes
+are atomic; exit codes: 0 = success, 1 = error, 130 = interrupted.
 """
 from __future__ import annotations
 
@@ -65,7 +28,6 @@ from jobhunter.common.pipeline import (
 from jobhunter.common.storage import ingest, parse_posted
 from jobhunter.root import require_root
 
-# Sibling modules, imported relatively so they can never shadow global names.
 from .fetcher import (
     MAX_PAGES,
     MAX_POSTED_WITHIN,
@@ -84,21 +46,17 @@ NAME = "jobgether"
 # Politeness: keep consecutive requests to the site >= 1s apart.
 THROTTLE = DomainThrottle(min_interval=1.0)
 
-# Location/region mapping is a user decision (see the module docstring):
-# every offer is Full Remote → location "Remote"; regions come from the
-# offer's first geo token (continent), with "Anywhere" = Worldwide.
+# Every offer is Full Remote (user decision); regions come from the
+# offer's first geo token, with "Anywhere" = Worldwide.
 REMOTE_LOCATION = "Remote"
 
 
 def _normalize_job(parsed: dict[str, Any]) -> dict[str, Any]:
     """Convert a parsed API offer into the shared job schema.
 
-    Field names match the remotejobdaily normalized schema (source,
-    source_id, title, company, url, location, category, regions,
-    posted_at, salary_text, salary_value, seniority, contract, ...) so the
-    shared pipeline.evaluate()/ingest() work unchanged. Extra
-    jobgether-specific fields (location_geo, work_format, skills, raw)
-    are kept for downstream consumers.
+    Field names match the remotejobdaily schema so the shared
+    pipeline.evaluate()/ingest() work unchanged; jobgether-specific extras
+    (location_geo, work_format, skills, raw) are kept.
     """
     return {
         "source": NAME,
@@ -130,10 +88,9 @@ def run() -> int:
 def run_pipeline(now: datetime | None = None) -> int:
     """Execute all pipeline steps in order.
 
-    ``now`` overrides the current UTC time used for posting-age decisions
-    (stale-offer crawl stops, filter evaluation); it defaults to
-    ``datetime.now(timezone.utc)`` and exists so tests can evaluate the
-    pipeline against a fixed clock.
+    ``now`` overrides the current UTC time used for posting-age decisions;
+    it defaults to ``datetime.now(timezone.utc)`` so tests can use a fixed
+    clock.
     """
     print("\n" + "=" * 70)
     print("JOB HUNTER — JOBGETHER UPDATE PIPELINE")
@@ -145,12 +102,10 @@ def run_pipeline(now: datetime | None = None) -> int:
     if config is None:
         return 1
 
-    # Paths
     raw_dir = root / "data" / "raw" / "jobgether"
     processed_dir = root / "data" / "processed"
     db_path = root / "data" / "jobs.sqlite3"
 
-    # Output files
     latest_snapshot_json = raw_dir / "latest.json"
     all_jobs_path = processed_dir / "all_jobs.json"
     keyword_matches_path = processed_dir / "keyword_matches.json"
@@ -160,9 +115,6 @@ def run_pipeline(now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     now_iso = now.isoformat()
 
-    # -------------------------------------------------------------------------
-    # STEP A: Fetch API listings (one search request per keyword, OR logic)
-    # -------------------------------------------------------------------------
     print_step("A", "Fetching jobgether API listings...")
 
     jobs_by_id: dict[str, dict[str, Any]] = {}
@@ -219,9 +171,6 @@ def run_pipeline(now: datetime | None = None) -> int:
         f"✓ Collected {len(normalized_jobs)} unique job(s) from {len(keywords)} search(es)",
     )
 
-    # -------------------------------------------------------------------------
-    # STEP C: Apply keyword matching
-    # -------------------------------------------------------------------------
     print_step("C", "Applying keyword matching...")
 
     if include_keywords:
@@ -235,9 +184,6 @@ def run_pipeline(now: datetime | None = None) -> int:
         print_step("C", "No include keywords configured; all jobs treated as keyword matches")
         keyword_match_jobs = normalized_jobs
 
-    # -------------------------------------------------------------------------
-    # STEP E: Apply deterministic filters
-    # -------------------------------------------------------------------------
     print_step("E", "Applying deterministic filters...")
 
     passed_jobs, rejected_jobs, rejection_reasons = apply_filters(
@@ -248,18 +194,12 @@ def run_pipeline(now: datetime | None = None) -> int:
     print_step("E", f"✓ {len(passed_jobs)} jobs passed all filters")
     print_step("E", f"✓ {len(rejected_jobs)} jobs rejected")
 
-    # -------------------------------------------------------------------------
-    # STEP F: Deduplicate and update storage
-    # -------------------------------------------------------------------------
     print_step("F", "Deduplicating and updating SQLite database...")
 
     stats = ingest(normalized_jobs, config, db_path, now)
 
     print_step("F", f"✓ Inserted {stats['inserted']} new jobs, updated {stats['updated']} existing jobs")
 
-    # -------------------------------------------------------------------------
-    # STEP G: Export JSON files
-    # -------------------------------------------------------------------------
     print_step("G", "Exporting JSON files...")
 
     try:
@@ -274,9 +214,6 @@ def run_pipeline(now: datetime | None = None) -> int:
         print_step("G", f"✗ Export failed: {exc}", file=sys.stderr)
         return 1
 
-    # -------------------------------------------------------------------------
-    # STEP H: Print summary
-    # -------------------------------------------------------------------------
     print_summary(
         root,
         source_label="jobgether.com",
@@ -300,10 +237,8 @@ def run_pipeline(now: datetime | None = None) -> int:
 def _posted_within_days(config: dict[str, Any]) -> int | None:
     """posted_within_days as an API-compatible int (1-90), else None.
 
-    The server-side ``postedWithin`` filter is only used when the
-    configured window is within the API's supported range (user decision);
-    otherwise the crawl falls back to the stale-offer stop on pages 2+.
-    Non-numeric / out-of-range values (0, 91+) return None.
+    Non-numeric / out-of-range values (0, 91+) return None; the crawl then
+    falls back to the stale-offer stop on pages 2+.
     """
     days = config.get("posted_within_days")
     if days is None:
@@ -320,21 +255,11 @@ def _posted_within_days(config: dict[str, Any]) -> int | None:
 def _crawl_keyword(keyword: str, now: datetime, config: dict[str, Any]) -> list[dict[str, Any]]:
     """Fetch API pages for one keyword; return parsed offers.
 
-    Site-specific pagination logic:
-
-    - ``sort=date`` returns offers newest-first, so when posted_within_days
-      is configured within the API's 1-90 range the crawl sends it as the
-      server-side ``postedWithin`` filter and the first stale offer ends
-      the crawl (pages 2+ only — page 1 is read in full, matching the
-      other collectors' premium-card caveat).
-    - Without a supported window, the crawl still stops at the first
-      stale offer on pages 2+ (the deterministic evaluate() pass rejects
-      stale jobs; this only saves request volume).
-    - The API has no total counter: ``hasMore`` False or an empty page
-      ends the crawl; MAX_PAGES is a malformed-response guard.
-
-    Raises FetchError only when the *first* page fails after retries;
-    later-page failures are logged and end the crawl gracefully.
+    ``sort=date`` returns offers newest-first; when posted_within_days is
+    within the API's 1-90 range it is sent as the server-side postedWithin
+    filter. The API has no total counter: hasMore False or an empty page
+    ends the crawl. Raises FetchError only when the *first* page fails
+    after retries; later-page failures are logged and end the crawl.
     """
     window = _posted_within_days(config)
     url = build_search_url(keyword, page=1, posted_within_days=window)
@@ -400,9 +325,8 @@ def _page_has_stale(page_offers: list[Any], now: datetime,
 def _is_too_old(offer: Any, now: datetime, config: dict[str, Any]) -> bool:
     """True when an API offer's postedAt is older than the window.
 
-    Offers with an unparseable or missing postedAt are not treated as
-    stale (the deterministic evaluate() pass rejects them as
-    posting_date_unknown).
+    Offers with an unparseable or missing postedAt are not stale (the
+    deterministic pass rejects them as posting_date_unknown).
     """
     days = config.get("posted_within_days")
     if days is None:

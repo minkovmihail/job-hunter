@@ -1,12 +1,9 @@
 """Repo-root resolution for the job-hunter pipeline.
 
-The package is installed (editable or not) and must not infer the repo root
-from its own file location. Instead, the root is provided explicitly via the
-``JOB_HUNTER_ROOT`` environment variable (the user's decision: env var only).
-
-``get_root()`` returns the resolved root; ``require_root()`` raises a clear
-error when the variable is unset, so entry points can fail fast with an
-actionable message.
+The repo root is provided ONLY via the ``JOB_HUNTER_ROOT`` environment
+variable (the user's decision: env var only, never inferred from the
+package's file location). ``require_root()`` raises a clear error when
+the variable is unset so entry points fail fast.
 """
 from __future__ import annotations
 

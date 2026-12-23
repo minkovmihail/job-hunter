@@ -1,30 +1,11 @@
 """HTML parsing for jsgurujobs.com listing and detail pages.
 
-Site-specific behavior (verified by manual exploration):
-
-- The /jobs listing renders job cards inside
-  ``<div class="p-4 sm:p-6 min-w-0 bg-white">`` blocks. Per card:
-    * title: ``<a href="https://jsgurujobs.com/jobs/<id>">`` inside an h3
-    * company: ``<p class="mt-1 text-sm text-gray-500 break-words">``
-    * meta spans (location, contract type, salary text) in a
-      ``flex flex-wrap gap-x-4`` div
-    * badges: "🌍 Remote" (work format) plus a region badge
-      (Worldwide / EU / LATAM / ...)
-    * skill chips (gray pills) — used as the site's own tags
-    * relative posted date: ``<span class="text-xs text-gray-400">``
-      ("5 hours ago", "4 days ago", "1 week ago", ...)
-    * optional truncated description
-- Job IDs are numeric and appear in the URL path (``/jobs/796``), so they
-  are stable per posting.
-- Detail pages (``/jobs/<id>``) expose exact metadata as dt/dd pairs
-  (Location, Job Type, Work Format, Salary, Posted) where Posted is a
-  date-only value like "December 20, 2026" (no time component), plus the
-  full description inside a ``prose`` div.
-- Cards beyond the last page render a "No jobs found" empty state with
-  zero cards.
-
-All parsing is regex-based over raw HTML (stdlib only); malformed cards
-are skipped with a warning rather than crashing the run.
+Listing cards are ``<div class="p-4 sm:p-6 min-w-0 bg-white">`` blocks
+with a /jobs/<id> link, company, meta spans (location, contract, salary),
+badges (🌍 Remote + region), skill chips, and a relative posted date.
+Detail pages expose exact metadata as dt/dd pairs (Posted is date-only)
+plus the full description. All parsing is regex-based (stdlib only);
+malformed cards are skipped with a warning.
 """
 from __future__ import annotations
 
@@ -77,10 +58,8 @@ def _clean(fragment: str) -> str:
 def parse_listing(html: str) -> list[dict[str, Any]]:
     """Parse job cards from a /jobs listing page.
 
-    Returns a list of partial job dicts (source_id, title, company, url,
-    location, contract, salary_text, work_format, regions, skills,
-    posted_text, posted_at, description). Cards that cannot be parsed are
-    skipped; an empty list means "no results on this page".
+    Returns partial job dicts; unparseable cards are skipped. An empty
+    list means "no results on this page".
     """
     if _EMPTY_STATE_RE.search(html):
         return []
@@ -156,9 +135,8 @@ def _parse_card(card: str) -> dict[str, Any] | None:
 def parse_relative_age_days(posted_text: str, now: datetime) -> float | None:
     """Convert a relative posting date ("5 hours ago") to an age in days.
 
-    Returns the age in days (float, may be fractional), or None when the
-    text cannot be interpreted. The site only emits these forms:
-    "N <unit> ago" plus "Just posted"/"Today" style variants.
+    Returns a fractional age in days, or None when uninterpretable. The
+    site only emits "N <unit> ago" plus "Just posted"/"Today" variants.
     """
     text = posted_text.strip().lower()
     if not text:
@@ -186,9 +164,9 @@ def parse_relative_age_days(posted_text: str, now: datetime) -> float | None:
 def parse_detail(html: str) -> dict[str, Any]:
     """Parse exact metadata from a /jobs/<id> detail page.
 
-    Returns partial fields: title, company, location, contract, salary_text,
-    work_format, regions, skills, posted_at (ISO date at 00:00 UTC, or
-    None), description (full text). Missing fields are omitted/None.
+    Returns partial fields: title, company, location, contract,
+    salary_text, work_format, regions, skills, posted_at (ISO date at
+    00:00 UTC or None), description. Missing fields are omitted/None.
     """
     result: dict[str, Any] = {}
 

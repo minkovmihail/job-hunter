@@ -1,52 +1,12 @@
 """API-response parsing for the Jobgether collector.
 
-The official JSON API (``/astroapi/ai/jobs.json``) returns one object per
-offer with this shape (verified against live responses):
-
-    {
-      "id": "6b2b24d929a150d73599989d",
-      "title": "Angular Engineer",
-      "company": "Lean Focus",
-      "url": "https://jobgether.com/offer/<id>-<slug>",
-      "location": "United States",              # comma-separated geo tokens
-      "remote": "Full Remote",                  # "Full Remote" (only value today)
-      "contractType": "Full time",              # "Full time" | "Freelance" | ...
-      "experience": "Senior (5-10 years)",      # "" when the offer has none
-      "jobFunctions": ["Angular Developer"],    # role tags, may be empty
-      "postedAt": "2026-12-23T01:33:13.697Z",   # full ISO timestamp
-      "salaryRange": "100000-120000 USD"        # only when the API was
-                                                 # called with salary filters
-                                                 # (most calls: absent)
-    }
-
-Field rules:
-
-- ``id``/``title``/``url`` are the identity: a malformed offer (missing
-  id, title, or a non-http(s) url) is skipped with a warning, never
-  fatal. ``id`` is duplicated on the wire when the same offer matches
-  several search terms; dedup happens by id in the crawl.
-- ``location`` values are comma-separated geographic tokens ordered from
-  coarse to specific ("Europe, European Union, EMEA, Spain", "Anywhere,
-  United States"). The continent token (first) maps to the shared
-  ``regions``; the full string is preserved under ``location_geo`` and
-  ``raw``.
-- ``postedAt`` is a full ISO timestamp (``...Z``); unparseable or missing
-  values degrade to ``posted_at=None`` (never treated as stale — the
-  deterministic pass rejects them as posting_date_unknown).
-- ``experience`` is a human string ("Senior (5-10 years)",
-  "Expert & Leadership (>10 years)", "Mid-level (2-5 years)"); it is kept
-  verbatim as ``seniority``.
-- ``jobFunctions`` becomes ``skills`` so the shared skills-aware
-  keyword gate (``jobhunter.common.keywords.keyword_matches``) matches
-  skills-only keyword hits (the API's keyword search covers them).
-- ``salaryRange`` is a free-text range ("48000-72000 EUR", "65760-65760
-  USD"); no numeric value is extracted, so ``salary_value`` stays None
-  (the shared evaluate() applies the conservative
-  salary_below_minimum_or_unknown rule when a minimum is configured).
-
-No detail-page fetches exist: the API envelope already carries the exact
-posted timestamp, and offer pages are Cloudflare-protected (HTTP 403)
-anyway.
+The official JSON API returns one object per offer with identity fields
+(id, title, url — malformed offers are skipped with a warning, never
+fatal), a comma-separated coarse-to-specific location string (first token
+= continent → regions), a full ISO postedAt timestamp, experience and
+contractType as verbatim strings, jobFunctions (→ skills) and an optional
+free-text salaryRange (never parsed to a number). No detail-page fetches:
+the envelope carries the exact posted timestamp.
 """
 from __future__ import annotations
 
@@ -74,10 +34,9 @@ def _clean(value: Any) -> str:
 def parse_offer(raw: Any) -> dict[str, Any] | None:
     """Parse one API job object into a partial job dict, or None.
 
-    Returns None (with a warning on stderr) for entries that lack the
-    identity fields (id, title, url) or carry a non-http(s) url — the
-    crawl loop skips them without failing the run. All other fields are
-    optional and degrade to empty/None.
+    Returns None (with a warning) for entries lacking the identity fields
+    (id, title, http(s) url) — the crawl loop skips them without failing
+    the run. All other fields are optional and degrade to empty/None.
     """
     if not isinstance(raw, dict):
         print("WARNING: could not parse a jobgether API job; skipping", flush=True)
@@ -121,12 +80,8 @@ def parse_offer(raw: Any) -> dict[str, Any] | None:
 def _derive_regions(location_geo: str) -> list[str]:
     """Map a location geo string to the shared schema's ``regions``.
 
-    The first geo token is the continent ("Europe", "North America",
-    "South America"); "Anywhere" means the offer is open worldwide.
-    Unknown/empty strings map to an empty list (the shared filter pass
-    then treats the offer as region-unclassified — the same conservative
-    behavior as jsgurujobs' unclassified locations). Idempotent: a
-    non-string or empty input returns [].
+    The first token is the continent; "Anywhere" means worldwide.
+    Unknown/empty strings map to [] (region-unclassified, conservative).
     """
     tokens = [t.strip() for t in (location_geo or "").split(",")]
     first = next((t for t in tokens if t), "")
@@ -149,9 +104,9 @@ def salary_text(value: Any) -> str:
 def parse_salary_range(value: Any) -> tuple[float | None, float | None]:
     """Parse "48000-72000 EUR" into (min, max) numbers, or (None, None).
 
-    Not used by the collector itself (salary_value stays None — the site
-    mixes currencies and the conservative unknown-salary rule applies),
-    but kept as the verified reference for the range format.
+    Not used by the collector (salary_value stays None — the conservative
+    unknown-salary rule applies); kept as the verified reference for the
+    range format.
     """
     text = _clean(value)
     match = _SALARY_RANGE_RE.match(text)

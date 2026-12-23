@@ -1,20 +1,10 @@
 """Regression tests for exact RemoteJobDaily website search parity.
 
-The website's search JS (embedded in data/raw/remotejobdaily/jobs_snapshot.html
-and verified byte-identical to the live site) defines the exact semantics:
-
-  fold(s)        = s.toLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "")
-  terms(q)       = fold(q).split(/[^a-z0-9+#.]+/) -> strip leading/trailing dots
-                   -> drop empty + stop words -> dedupe (order kept)
-  shardName(w)   = first 2 chars, non-[a-z0-9] -> "_"; pad "_" if length != 2
-  wordHits(w)    = empty for len(w) < 2; else every indexed word where
-                   word.startsWith(w), decoding comma-separated base36 deltas
-  matchQ(j, ws)  = ws.every(w => j.k.includes(w) || (j.n !== undefined &&
-                   sets[i].has(j.n)))   where j.k = fold(t + " " + e)
-  apply()        = all jobs passing matchQ (default UI state: no other filters)
-
-These tests pin each behavior with synthetic data so they are deterministic
-and independent of the live site.
+The website's search JS (embedded in data/raw/remotejobdaily/jobs_snapshot.html)
+defines the exact semantics: fold() lowercases + NFKD-normalizes + drops
+U+0300-U+036F; terms() splits/strips/filters/dedupes; shardName() takes the
+first 2 chars; wordHits() matches words starting with the token; matchQ()
+requires every token to match. Tests pin each behavior with synthetic data.
 """
 import json
 import shutil
@@ -86,8 +76,8 @@ class FoldTests(unittest.TestCase):
         self.assertEqual(fold("\ufb01le"), "file")
 
     def test_only_0300_to_036f_marks_removed(self):
-        # U+0483 is a combining mark (Mn) OUTSIDE the removed range: the site
-        # keeps it, the old NFD+all-Mn fold wrongly removed it.
+        # U+0483 is an Mn combining mark OUTSIDE the removed range: the site
+        # keeps it; the old NFD+all-Mn fold wrongly removed it.
         self.assertEqual(fold("a\u0483"), "a\u0483")
 
     def test_base_letters_untouched(self):

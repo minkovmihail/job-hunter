@@ -1,19 +1,12 @@
 """Shared HTTP fetch primitive for the job-hunter pipeline.
 
-The ONE fetch implementation every collector and the stage-2 evaluator use:
-
-- retries temporary failures (429/5xx/timeouts/network) with jittered
-  exponential backoff; an explicit ``Retry-After`` header wins (capped)
-- never retries or circumvents permanent failures (401/403/404/410)
-- per-domain politeness via :class:`DomainThrottle` (concurrency cap +
-  minimum interval between requests)
-- an overall deadline enforced by shrinking the per-read timeout
-- charset decoding: Content-Type -> HTML meta charset -> utf-8/replace
-- honest browser-style identification via the shared :data:`USER_AGENT`
-
-``fetch_text`` is the public primitive (returns the decoded body);
-``fetch_response`` additionally reports status/content-type/final-URL for
-callers that need the full response metadata.
+The ONE fetch implementation every collector and the stage-2 evaluator
+use: retries temporary failures (429/5xx/timeouts/network) with jittered
+exponential backoff (explicit Retry-After wins, capped), never retries
+permanent failures (401/403/404/410), per-domain politeness via
+DomainThrottle, an overall deadline, charset decoding, and an honest
+browser-style UA. ``fetch_text`` returns the decoded body;
+``fetch_response`` also reports status/content-type/final-URL.
 """
 from __future__ import annotations
 
@@ -66,9 +59,8 @@ PER_DOMAIN_WORKERS = 2
 class FetchError(RuntimeError):
     """Raised when a page could not be fetched (after all retries).
 
-    Carries the full diagnostics of the failed attempt: ``url``, ``kind``
-    (error-classification vocabulary, same as the stage-2 report's
-    ``error_kind``), ``http_status``, ``retries``, ``retry_after`` and
+    Carries full diagnostics: ``url``, ``kind`` (error-classification
+    vocabulary), ``http_status``, ``retries``, ``retry_after``,
     ``final_url``.
     """
 
@@ -88,9 +80,8 @@ class FetchError(RuntimeError):
 class FetchResult(NamedTuple):
     """Successful fetch outcome: decoded body plus response metadata.
 
-    ``retries`` counts the temporary failures (429/5xx/timeouts/network)
-    that were retried before the successful attempt — it stays non-zero
-    when a retry eventually succeeds.
+    ``retries`` counts temporary failures that were retried before the
+    successful attempt (stays non-zero when a retry eventually succeeds).
     """
 
     text: str
@@ -146,7 +137,6 @@ def decode_response_body(resp_bytes: bytes, content_type: str) -> str:
         except (LookupError, UnicodeDecodeError):
             text = None
     if text is None:
-        # Look for an HTML meta charset declaration.
         head = resp_bytes[:4096]
         m = re.search(rb'charset=["\']?([\w-]+)', head, re.IGNORECASE)
         if m:
@@ -164,7 +154,7 @@ def decode_response_body(resp_bytes: bytes, content_type: str) -> str:
 # ---------------------------------------------------------------------------
 
 # Failures that will not fix themselves: do not re-download on later runs
-# (unless --refresh is given). Temporary failures ARE retried on later runs.
+# (unless --refresh is given).
 PERMANENT_FAILURE_KINDS = frozenset({
     "http_401", "http_403", "http_404", "http_410",
 })
@@ -221,18 +211,10 @@ def fetch_response(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
 
     The single fetch primitive shared by every collector and the stage-2
     evaluator. Raises :class:`FetchError` (with full diagnostics) on any
-    failure; never returns an error result.
-
-    Retry policy:
-    - Temporary failures (429, 5xx, timeouts, connection errors) are retried
-      up to MAX_RETRIES times with exponential backoff + jitter; an explicit
-      Retry-After header on 429/5xx responses is honored (capped).
-    - Permanent failures (401/403/404/410 and other 4xx) are never retried
-      and never circumvented.
-    - ``throttle`` (optional) applies per-domain concurrency limiting and a
-      minimum delay between requests to the same domain.
-    - ``total_timeout`` is the overall deadline; the per-read timeout
-      shrinks as the budget runs down.
+    failure; never returns an error result. Retries temporary failures
+    with backoff + jitter (Retry-After honored, capped); permanent
+    failures are never retried. ``throttle`` applies per-domain
+    politeness; ``total_timeout`` is the overall deadline.
     """
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -254,7 +236,6 @@ def fetch_response(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
             throttle.acquire(domain)
         try:
             req = urllib.request.Request(url, headers=dict(send_headers))
-            # Per-read timeout shrinks as the overall budget runs down.
             remaining = deadline - time.monotonic()
             read_timeout = max(1.0, min(float(timeout), remaining))
             try:
@@ -276,8 +257,8 @@ def fetch_response(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
                         retries += 1
                         time.sleep(_backoff_delay(attempt, retry_after))
                         continue
-                    # Permanent client error (or retries exhausted): report,
-                    # do not retry, do not circumvent.
+                    # Permanent client error (or retries exhausted):
+                    # report, do not retry, do not circumvent.
                     raise FetchError(
                         f"HTTP {status} for {url} after {attempt + 1} attempt(s)",
                         url=url, kind=kind, http_status=status,
@@ -325,8 +306,7 @@ def fetch_response(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
                 throttle.release(domain)
 
     # Retries exhausted (or deadline reached) on a temporary failure.
-    cause = (
-        f"{type(last_exc).__name__}: {last_exc}"
+    cause = (        f"{type(last_exc).__name__}: {last_exc}"
         if last_exc is not None else "request failed"
     )
     raise FetchError(

@@ -1,9 +1,7 @@
 """Regression guard: importing the pipeline must never mutate sys.path.
 
-The refactor replaced every sys.path manipulation with a proper editable
-install of the ``jobhunter`` package. This test pins that invariant: each
-entry point is imported in a fresh subprocess and ``sys.path`` must be
-identical before and after.
+Each entry point is imported in a fresh subprocess and ``sys.path`` must be
+identical before and after (the editable install replaces all path hacks).
 """
 import json
 import os
@@ -14,8 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Entry points exercised in fresh subprocesses. Each is either a module to
-# import or a script to run with --list/--help (no pipeline work performed).
+# Entry points exercised in fresh subprocesses: a module to import or a
+# script to run with --list/--help (no pipeline work performed).
 ENTRY_POINTS = [
     "jobhunter.runner",
     "jobhunter.root",
@@ -48,9 +46,8 @@ print(json.dumps({{"mutated": mutated}}))
 
 
 def _env():
-    # Strip PYTHONPATH so the editable install (not a path hack) provides
-    # the jobhunter package; run from a neutral cwd so no cwd-relative path
-    # can mask a regression.
+    # Strip PYTHONPATH so the editable install provides the package; run
+    # from a neutral cwd so no cwd-relative path can mask a regression.
     return {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
 

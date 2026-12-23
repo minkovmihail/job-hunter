@@ -1,18 +1,12 @@
 """Completeness guard: decide whether extracted text is plausibly a real
 job description, plus generic ATS-embed URL detection.
 
-Some employer job pages are thin shells: the real description is rendered
-client-side by an embedded ATS (Greenhouse, Lever, Ashby, ...). Extraction
-can still "succeed" on such a page and return marketing/hero text or a
-"Loading..." placeholder. Silently accepting that text leads to wrong AI
-evaluations (a restriction in the missing part is never seen). This module
-provides the generic signals to flag such extractions as suspicious, so the
-downloader can attempt ATS embed recovery (see :mod:`.recovery`) or route
-the job to review instead of approving it.
-
-The ATS detection here is deliberately generic: it matches well-known ATS
-host suffixes in URLs referenced by the page (attributes and bare URLs),
-with no per-provider knowledge.
+Some employer job pages are thin shells whose real description is rendered
+client-side by an embedded ATS (Greenhouse, Lever, Ashby, ...). This module
+flags such extractions as suspicious so the downloader can attempt ATS
+embed recovery (see .recovery) or route the job to review. ATS detection
+is deliberately generic: well-known ATS host suffixes only, no per-provider
+knowledge.
 """
 from __future__ import annotations
 
@@ -128,17 +122,10 @@ def extraction_suspicion(html: str, text: str,
     """Decide whether an extraction result is suspicious (likely page shell
     or truncated content rather than the real job description).
 
-    Returns ``(suspicious, reasons)``. Signals:
-
-    - ``shell_marker``: a "Jobs <name> <timestamp>" / "Loading..." placeholder
-      line in the first lines of the extracted text.
-    - ``tiny_text_on_large_page``: a large page yielded very little text —
-      the content was clearly rendered somewhere else.
-    - ``ats_embed_with_short_extraction``: the page references an ATS embed
-      but the extracted text is short and the extraction method is a
-      low-confidence heuristic pass.
-
-    Trusted methods (json-ld, microdata, platform:*) are never suspicious.
+    Returns ``(suspicious, reasons)`` with signals: shell_marker (Loading...
+    placeholder line), tiny_text_on_large_page, and
+    ats_embed_with_short_extraction. Trusted methods (json-ld, microdata,
+    platform:*) are never suspicious.
     """
     if _is_trusted_method(method):
         return False, []

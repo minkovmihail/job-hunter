@@ -2,22 +2,11 @@
 """
 RemoteJobDaily collector: fetch, normalize, filter, store, and export.
 
-Implements the collector module contract used by scripts/update_jobs.py:
-
-- NAME: str, the collector name (matches this folder's name)
-- run() -> int: entry point returning an exit code (0 = success)
-
-Pipeline steps (A–H):
-- A. Fetch latest job data from the site
-- B. Refresh search-index shards for configured keywords (always re-downloaded)
-- C. Apply keyword matching
-- E. Apply deterministic filters
-- F. Deduplicate and update SQLite storage
-- G. Export JSON outputs atomically
-- H. Print run summary
-
-Writes are atomic (temp file → rename); previous outputs are preserved on
-failure. Exit codes: 0 = success, 1 = pipeline error, 130 = interrupted.
+Honors the collector contract (NAME + run() -> int). Pipeline steps:
+fetch the latest jobs page, refresh search-index shards for configured
+keywords, keyword matching, deterministic filters, SQLite ingest, atomic
+JSON exports, summary. Writes are atomic; exit codes: 0 = success,
+1 = error, 130 = interrupted.
 """
 from __future__ import annotations
 
@@ -73,13 +62,11 @@ def run_pipeline() -> int:
     if config is None:
         return 1
 
-    # Paths
     raw_dir = root / "data" / "raw" / "remotejobdaily"
     shards_dir = raw_dir / "shards"
     processed_dir = root / "data" / "processed"
     db_path = root / "data" / "jobs.sqlite3"
 
-    # Output files
     latest_snapshot_html = raw_dir / "jobs_snapshot.html"
     latest_snapshot_json = raw_dir / "latest.json"
     all_jobs_path = processed_dir / "all_jobs.json"
@@ -90,9 +77,6 @@ def run_pipeline() -> int:
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
 
-    # -------------------------------------------------------------------------
-    # STEP A: Fetch latest data
-    # -------------------------------------------------------------------------
     print_step("A", "Fetching latest RemoteJobDaily jobs page...")
 
     try:
@@ -132,9 +116,6 @@ def run_pipeline() -> int:
         print("\nPreserving previous snapshot files.", file=sys.stderr)
         return 1
 
-    # -------------------------------------------------------------------------
-    # STEP B: Refresh search index
-    # -------------------------------------------------------------------------
     print_step("B", "Refreshing search-index shards...")
 
     if include_keywords:
@@ -143,9 +124,9 @@ def run_pipeline() -> int:
                 tokens = query_tokens(query)
                 if not tokens:
                     continue
-                # Always re-download shards: the site's word index grows with
-                # every new posting, and a stale cache would silently drop
-                # keyword matches for new jobs (old runs must never leak in).
+                # Always re-download shards: the site's word index grows
+                # with every new posting; a stale cache would silently drop
+                # keyword matches for new jobs.
                 ensure_query_shards(query, shards_dir, refresh=True)
 
             print_step("B", f"✓ Search-index shards ready for {len(include_keywords)} keyword(s)")
@@ -156,9 +137,6 @@ def run_pipeline() -> int:
     else:
         print_step("B", "No include keywords configured; skipping shard refresh")
 
-    # -------------------------------------------------------------------------
-    # STEP C: Apply keyword matching
-    # -------------------------------------------------------------------------
     print_step("C", "Applying keyword matching...")
 
     index_ids, index_urls = (set(), set())
@@ -171,7 +149,6 @@ def run_pipeline() -> int:
             )
             print_step("C", f"✓ Found {len(index_ids)} posting IDs and {len(index_urls)} URLs matching keywords")
 
-            # Identify keyword-matched jobs
             for job in normalized_jobs:
                 source_id = job.get("source_id")
                 url = str(job.get("url") or "").strip().rstrip("/")
@@ -193,9 +170,6 @@ def run_pipeline() -> int:
         print_step("C", "No include keywords configured; all jobs treated as keyword matches")
         keyword_match_jobs = normalized_jobs
 
-    # -------------------------------------------------------------------------
-    # STEP E: Apply deterministic filters
-    # -------------------------------------------------------------------------
     print_step("E", "Applying deterministic filters...")
 
     passed_jobs, rejected_jobs, rejection_reasons = apply_filters(
@@ -206,9 +180,6 @@ def run_pipeline() -> int:
     print_step("E", f"✓ {len(passed_jobs)} jobs passed all filters")
     print_step("E", f"✓ {len(rejected_jobs)} jobs rejected")
 
-    # -------------------------------------------------------------------------
-    # STEP F: Deduplicate and update storage
-    # -------------------------------------------------------------------------
     print_step("F", "Deduplicating and updating SQLite database...")
 
     stats = ingest(
@@ -222,9 +193,6 @@ def run_pipeline() -> int:
 
     print_step("F", f"✓ Inserted {stats['inserted']} new jobs, updated {stats['updated']} existing jobs")
 
-    # -------------------------------------------------------------------------
-    # STEP G: Export JSON files
-    # -------------------------------------------------------------------------
     print_step("G", "Exporting JSON files...")
 
     try:
@@ -239,9 +207,6 @@ def run_pipeline() -> int:
         print_step("G", f"✗ Export failed: {exc}", file=sys.stderr)
         return 1
 
-    # -------------------------------------------------------------------------
-    # STEP H: Print summary
-    # -------------------------------------------------------------------------
     print_summary(
         root,
         source_label="RemoteJobDaily",

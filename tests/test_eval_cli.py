@@ -1,12 +1,7 @@
-"""Tests for the stage-2 CLI (jobhunter.evalpipeline.cli, exposed through
-scripts/evaluate_job_locations.py).
+"""Tests for the stage-2 CLI (jobhunter.evalpipeline.cli).
 
-Mirrors the original test class TestCommandLine. The CLI module is imported
-through the installed jobhunter package so parse_args stays reachable
-without running main().
-
-JOB_HUNTER_ROOT must be set (parse_args resolves the default input/output
-paths from it); it points at the repo root in these tests.
+JOB_HUNTER_ROOT must be set (parse_args resolves the default paths from it);
+it points at the repo root in these tests.
 """
 import os
 import unittest

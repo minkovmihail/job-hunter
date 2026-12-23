@@ -1,17 +1,10 @@
 """Unit tests for the dev.bg collector.
 
-Covers the site-specific pieces that must stay in sync with the real
-dev.bg pages (verified by manual exploration):
-
-- ``fetcher``: URL building + results-counter parsing
-- ``parser``: listing-card parsing (badge variants, duplicated tech stacks,
-  year-less date inference), detail-page parsing, age estimation
-- ``filters``: keyword gate semantics (site search includes skills) and
-  the delegation to the shared deterministic evaluate()
-- ``collector``: card normalization + location/regions derivation,
-  detail-fetch decisions, pagination stop conditions, and a full
-  end-to-end ``run_pipeline()`` against a temporary repo root with a
-  stubbed ``fetch_text`` (no network access).
+Covers the site-specific pieces: fetcher URL building + counter parsing,
+parser listing/detail parsing (badge variants, year-less dates, age
+estimation), filters keyword-gate semantics, and collector normalization,
+pagination stop conditions, and end-to-end run_pipeline() against a
+temp repo root with a stubbed fetch_text (no network access).
 """
 from __future__ import annotations
 
@@ -58,9 +51,7 @@ from jobhunter.collectors.devbg.parser import (
 NOW = datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc)
 
 
-# ---------------------------------------------------------------------------
 # HTML fixtures mirroring the real site markup (see parser.py docstring).
-# ---------------------------------------------------------------------------
 
 def _badge(office: bool = True, city: str = "София", hybrid: bool = False,
            remote: bool = False, salary: str = "") -> str:
@@ -232,9 +223,7 @@ def _detail(title: str = "Senior Angular Developer",
 </div>'''
 
 
-# ---------------------------------------------------------------------------
 # fetcher.py — URL building and counter parsing
-# ---------------------------------------------------------------------------
 
 class TestFetcher(unittest.TestCase):
     def test_build_search_url_defaults(self):
@@ -278,9 +267,7 @@ class TestFetcher(unittest.TestCase):
         self.assertIsNone(parse_total_results("Няма резултати"))
 
 
-# ---------------------------------------------------------------------------
 # parser.py — listing cards, year-less dates, detail pages
-# ---------------------------------------------------------------------------
 
 class TestParseListing(unittest.TestCase):
     def test_parse_office_card_fields(self):
@@ -315,8 +302,7 @@ class TestParseListing(unittest.TestCase):
         self.assertEqual(job["location"], "")
 
     def test_parse_salary_badge_excludes_hidden_text(self):
-        # Salary badge has a hidden-text span ("Нетна заплата") and a
-        # tooltip that are both tooltips, not the salary value.
+        # Salary badge: hidden-text span and tooltip are not the salary value.
         card = _card("1", badge=_badge(office=False, salary="3 000 - 6 000 €"))
         job = parse_listing(_listing([card]))[0]
         self.assertEqual(job["salary_text"], "3 000 - 6 000 €")
@@ -332,8 +318,7 @@ class TestParseListing(unittest.TestCase):
         self.assertEqual(job["location"], "Пловдив")
 
     def test_duplicated_tech_stack_deduped(self):
-        # Each card renders the stack twice (desktop + mobile-only); the
-        # skills must be deduplicated in order.
+        # Card renders the stack twice (desktop + mobile); dedup in order.
         card = _card("1", skills=_tech_stack(["Angular", "TypeScript"]))
         job = parse_listing(_listing([card]))[0]
         self.assertEqual(job["skills"], ["Angular", "TypeScript"])
@@ -379,8 +364,7 @@ class TestParseListingDate(unittest.TestCase):
         self.assertEqual(parse_listing_date("15 дек.", NOW), "2026-12-15T00:00:00+00:00")
 
     def test_today_stays_current_year(self):
-        # A card dated "today" (same calendar date, regardless of time of
-        # day) must not be pushed into the previous year.
+        # A "today" card (same calendar date) must not go to the prev year.
         self.assertEqual(parse_listing_date("21 дек.", NOW), "2026-12-21T00:00:00+00:00")
 
     def test_future_date_wraps_to_previous_year(self):
@@ -449,8 +433,7 @@ class TestParseDetail(unittest.TestCase):
         self.assertEqual(detail["skills"], ["Angular", "React"])
 
     def test_related_jobs_sidebar_never_leaks(self):
-        # The related-jobs sidebar carries badges-wrap blocks (Пловдив)
-        # that must not be read as the main job's badge.
+        # Related-jobs sidebar badges must not be read as the main badge.
         detail = parse_detail(_detail())
         self.assertEqual(detail["location"], "София")
 
@@ -463,15 +446,12 @@ class TestParseDetail(unittest.TestCase):
         self.assertNotIn("posted_at", detail)
 
     def test_missing_fields_are_omitted(self):
-        # The h1 class carries extra placeholder classes the parser only
-        # matches when present; a bare <h1> is not the job title.
+        # A bare <h1> is not the job title (parser matches the h1 class).
         detail = parse_detail("<main><h1>Only a title</h1></main>")
         self.assertEqual(detail, {})
 
 
-# ---------------------------------------------------------------------------
 # filters.py — keyword gate + shared-evaluate delegation
-# ---------------------------------------------------------------------------
 
 def _job(**overrides):
     job = {
@@ -554,9 +534,7 @@ class TestEvaluateDevbg(unittest.TestCase):
         self.assertIn("posting_date_unknown", evaluate_devbg(job, cfg, NOW))
 
 
-# ---------------------------------------------------------------------------
 # collector.py — normalization, date resolution, crawl helpers
-# ---------------------------------------------------------------------------
 
 class TestCollectorHelpers(unittest.TestCase):
     def test_normalize_job_maps_shared_schema(self):
@@ -596,9 +574,8 @@ class TestCollectorHelpers(unittest.TestCase):
         self.assertEqual(_derive_location_regions("", ""), ("", []))
 
     def test_needs_detail_fetch_for_fresh_dates(self):
-        # Only dates under one day old (age 0) trigger a detail fetch; a
-        # 1-day-old card is unambiguously outside a 2-day window and gets
-        # an estimated date instead.
+        # Only age-0 dates trigger a detail fetch; a 1-day-old card is
+        # outside a 2-day window and gets an estimated date instead.
         self.assertTrue(_needs_detail_fetch(_job(posted_at=None, posted_text="21 дек."), NOW))
 
     def test_needs_detail_fetch_for_unparseable_date(self):
@@ -712,15 +689,14 @@ class TestCrawlKeyword(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
 
     def test_page_one_full_even_with_stale_card(self):
-        # Page 1 is not strictly newest-first (premium jobs pinned), so a
-        # stale card on page 1 must NOT stop the crawl.
+        # Page 1 is not strictly newest-first (premium pinned): a stale
+        # card there must NOT stop the crawl.
         self.pages[1] = _listing([_card("1", posted_text="15 дек.")], total=1)
         cards = _crawl_keyword("angular", NOW, self.cfg)
         self.assertEqual([c["source_id"] for c in cards], ["1"])
 
     def test_pagination_stops_at_stale_card_on_page_two(self):
-        # Page 2 is strictly newest-first: a card older than the window
-        # ends the crawl without fetching page 3.
+        # Page 2 is newest-first: a stale card ends the crawl (no page 3).
         self.pages[1] = _listing([_card("1", posted_text="20 дек.")], total=41)
         self.pages[2] = _listing([_card("2", posted_text="15 дек.")], total=41)
         self.pages[3] = _listing([_card("3", posted_text="20 дек.")], total=41)
@@ -761,7 +737,7 @@ class TestCrawlKeyword(unittest.TestCase):
 
     def test_unknown_total_uses_stale_card_stop(self):
         # No counter: pagination must not run to MAX_PAGES; the stale-card
-        # condition (page 2+) ends the crawl.
+        # condition ends the crawl.
         self.pages[1] = _listing([_card("1", posted_text="20 дек.")])
         self.pages[2] = _listing([_card("2", posted_text="15 дек.")])
         cards = _crawl_keyword("angular", NOW, self.cfg)
@@ -769,9 +745,7 @@ class TestCrawlKeyword(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
 
 
-# ---------------------------------------------------------------------------
 # collector.run_pipeline — end-to-end against a temp repo root
-# ---------------------------------------------------------------------------
 
 class TestRunPipeline(unittest.TestCase):
     def setUp(self):
@@ -864,8 +838,7 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(kw["count"], 1)
         self.assertEqual(kw["jobs"][0]["source_id"], "580061")
 
-        # Shortlist: job passes all filters (София,Bulgaria, Europe, angular,
-        # fresh).
+        # Shortlist: job passes all filters (София,Bulgaria, Europe, angular).
         shortlist = self._read("data/processed/shortlist.json")
         self.assertEqual(shortlist["count"], 1)
         self.assertEqual(shortlist["jobs"][0]["source_id"], "580061")
@@ -884,7 +857,7 @@ class TestRunPipeline(unittest.TestCase):
 
     def test_stale_job_is_rejected_without_detail_fetch(self):
         # "15 дек." is unambiguously outside the 2-day window: no detail
-        # fetch, and the rejection reason comes from the estimated date.
+        # fetch; rejection reason comes from the estimated date.
         card = _card("580061", posted_text="15 дек.")
         pages = {1: _listing([card], total=1)}
         code, calls = self._run(pages)
@@ -898,8 +871,8 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(self._read("data/processed/shortlist.json")["count"], 0)
 
     def test_multi_keyword_union_deduped_by_id(self):
-        # Two keywords whose results overlap on one job ID: the union must
-        # contain the job once, and both keywords must be requested.
+        # Two keywords overlapping on one job ID: union has it once, and
+        # both keywords must be requested.
         self.cfg["include_keywords"] = ["angular", "react"]
         (self.root / "config" / "filters.json").write_text(
             json.dumps(self.cfg), encoding="utf-8"

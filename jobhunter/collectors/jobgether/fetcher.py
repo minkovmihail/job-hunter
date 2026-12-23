@@ -1,33 +1,11 @@
 """URL builders and API-response parsing for the Jobgether collector.
 
-Site-specific behavior (verified against the live API; see parser.py for
-the per-offer rules):
-
-- The HTML search page (https://jobgether.com/search-offers?keyword=...)
-  is behind a Cloudflare challenge (HTTP 403 for direct fetches), so this
-  collector uses the site's official public JSON API instead:
-  ``https://jobgether.com/astroapi/ai/jobs.json`` (robots.txt allows it;
-  documented at https://jobgether.com/developers). The JSON endpoint is
-  served by the same handler as /api/v1/jobs.
-- API parameters used by this collector:
-    keyword         free-text search; empty/omitted means all offers
-    limit           results per page, 1-25 (server hard-caps at 25)
-    page            1-10 (server returns HTTP 400 "The last page is 10.")
-    sort            "date" = newest-first; "relevance" is the default
-    postedWithin    server-side age filter, 1-90 days (0/91 → HTTP 400)
-- ``includeHybrid`` / ``remoteType=hybrid`` consistently return HTTP 504
-  (server-side timeout), so the collector never sends them; the API
-  default is Full-Remote-only (per user decision).
-- The response is ``{"jobs": [...], "pagination": {"page", "limit",
-  "hasMore"}}`` — there is NO total counter; ``hasMore`` (False on the
-  last page) and the empty-page state end the crawl.
-- Errors come back as RFC 9457 problem+json (``invalid_parameter`` for
-  out-of-range params, e.g. page>10); the shared fetch layer classifies
-  400 responses as permanent failures and raises FetchError.
-
-Fetching itself (retries, throttling, error classification) lives in
-:mod:`jobhunter.common.http`; this module only builds URLs and parses
-the API envelope.
+The HTML site is Cloudflare-protected, so this collector uses the official
+public JSON API: ``https://jobgether.com/astroapi/ai/jobs.json``. API
+limits (verified live): limit capped at 25, pages 1-10, postedWithin 1-90
+days; there is no total counter — hasMore/empty pages end the crawl.
+Errors come back as RFC 9457 problem+json. Fetching itself lives in
+jobhunter.common.http.
 """
 from __future__ import annotations
 
@@ -53,12 +31,8 @@ def build_search_url(
 ) -> str:
     """API URL for one keyword search, newest-first, optionally windowed.
 
-    ``keyword`` is URL-encoded (``quote_via=quote_plus`` handles the
-    spaces in multi-word keywords). ``page`` is omitted on page 1 to
-    match the site's own request style. ``posted_within_days`` is only
-    sent when within the API's supported 1-90 range (the collector
-    passes it for exactly that case; the range check keeps the builder
-    honest for future callers).
+    ``page`` is omitted on page 1 to match the site's own request style;
+    ``posted_within_days`` is only sent when within the 1-90 range.
     """
     params: dict[str, str | int] = {
         "keyword": keyword,
@@ -76,15 +50,10 @@ def build_search_url(
 def parse_page(text: str) -> dict[str, object]:
     """Parse one API response envelope into ``{"jobs", "has_more"}``.
 
-    ``jobs`` is the raw list of offer dicts (per-offer validation lives in
-    :mod:`.parser`); ``has_more`` is the API's ``pagination.hasMore`` flag
-    (False on the last page). Missing keys degrade to empty/False — the
-    crawl loop treats those as "no more pages".
-
-    Raises ValueError when the body is not a JSON object (an empty body,
-    an HTML error page, or a JSON array/scalar); the collector's crawl
-    loop treats that as a malformed page and ends the crawl with a
-    warning.
+    ``jobs`` is the raw offer list (per-offer validation lives in
+    .parser); ``has_more`` is the API's pagination.hasMore flag. Missing
+    keys degrade to empty/False. Raises ValueError when the body is not a
+    JSON object; the crawl loop treats that as a malformed page.
     """
     try:
         data = json.loads(text)

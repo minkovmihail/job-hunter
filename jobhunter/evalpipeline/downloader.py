@@ -1,12 +1,10 @@
 """HTTP downloading for the stage-2 evaluation pipeline (Phase 1).
 
-The fetch mechanics (retries/backoff, per-domain throttling, response
-decoding, error classification) live in :mod:`jobhunter.common.http`; this
-module adapts them to the pipeline's record/report schemas:
-``download_url()`` returns a result dict and never raises, ``download_job()``
-adds extraction + the optional headless-browser fallback, and
-``phase_download()`` orchestrates the concurrent download phase with
-caching.
+Adapts the shared fetch primitive (:mod:`jobhunter.common.http`) to the
+pipeline's record/report schemas: ``download_url()`` returns a result dict
+and never raises, ``download_job()`` adds extraction + optional
+headless-browser fallback, and ``phase_download()`` orchestrates the
+concurrent download phase with caching.
 """
 from __future__ import annotations
 
@@ -62,9 +60,8 @@ ERROR_KIND_DESCRIPTIONS = {
     "unknown": "unclassified failure",
 }
 
-# Bumped whenever the download/extraction behaviour changes in a way that
-# makes previously cached records unreliable (e.g. the embed-shell guard).
-# Cache entries without a matching version are re-downloaded.
+# Bumped when download/extraction behavior changes so stale cached records
+# (from older versions) are re-downloaded.
 DOWNLOAD_CACHE_VERSION = 2
 
 
@@ -77,9 +74,8 @@ def _cache_version_ok(rec: dict[str, Any]) -> bool:
 def _legacy_error_message(exc: FetchError) -> str:
     """Render a FetchError as the short, stable ``error`` string of the
     download record/report schema ("HTTP 429", "invalid URL: 'x'",
-    "timeout after N attempts", "URLError: dns failure"). The FetchError
-    message itself stays verbose; this keeps the record schema exactly as
-    it was before the fetch core moved to jobhunter.common.http."""
+    "timeout after N attempts"). Keeps the record schema unchanged from
+    before the fetch core moved to jobhunter.common.http."""
     kind = exc.kind
     if kind == "invalid_url":
         return f"invalid URL: {exc.url!r}"
@@ -100,15 +96,10 @@ def _legacy_error_message(exc: FetchError) -> str:
 
 def download_url(url: str, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
                  opener: Callable[..., Any] | None = None) -> dict[str, Any]:
-    """Fetch a URL with retries and backoff. Returns a result dict; never raises
-    for HTTP/network failures (they are reported in the dict).
-
-    Retry policy:
-    - Temporary failures (429, 5xx, timeouts, connection errors) are retried
-      up to MAX_RETRIES times with exponential backoff + jitter; an explicit
-      Retry-After header on 429/5xx responses is honored (capped).
-    - Permanent failures (401/403/404/410 and other 4xx) are never retried
-      and never circumvented.
+    """Fetch a URL with retries and backoff. Returns a result dict; never
+    raises for HTTP/network failures (they are reported in the dict).
+    Retries temporary failures (429/5xx/timeouts/network) with backoff +
+    jitter; permanent failures (401/403/404/410) are never retried.
     """
     result: dict[str, Any] = {
         "final_url": None,
@@ -147,12 +138,11 @@ def download_url(url: str, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
 def download_job(job: dict[str, Any], throttle: DomainThrottle,
                  opener: Callable[..., Any] | None = None,
                  allow_browser_fallback: bool = True) -> dict[str, Any]:
-    """Download and extract the description for one job. Returns a record that
-    preserves the full original job metadata. Never raises.
-
-    The record carries diagnostics for every failure mode: `error_kind`
-    (see ERROR_KIND_DESCRIPTIONS), `http_status`, `retries` and
-    `download_error`."""
+    """Download and extract the description for one job. Returns a record
+    preserving the full original job metadata. Never raises; the record
+    carries diagnostics for every failure mode (error_kind, http_status,
+    retries, download_error).
+    """
     record: dict[str, Any] = dict(job)
     record["download_status"] = "failed"
     record["download_cache_version"] = DOWNLOAD_CACHE_VERSION
@@ -199,9 +189,8 @@ def download_job(job: dict[str, Any], throttle: DomainThrottle,
     except ExtractionError as exc:
         kind = getattr(exc, "kind", "missing_description")
         record["error_kind"] = kind
-        # Last resort for client-rendered pages: an already-installed
-        # headless browser (no new dependency). Never used to bypass access
-        # restrictions; only to render pages whose content is JS-generated.
+        # Last resort for JS-rendered pages: an already-installed headless
+        # browser. Never used to bypass access restrictions.
         if allow_browser_fallback and kind == "javascript_required" \
                 and BROWSER_RENDER_ENABLED:
             rendered = render_with_headless_browser(url)
@@ -242,9 +231,8 @@ def download_job(job: dict[str, Any], throttle: DomainThrottle,
     record["download_error"] = None
 
     # Completeness guard: shell pages (ATS embeds rendering client-side) can
-    # yield short "successful" extractions of marketing/placeholder text.
-    # When suspicious, try to recover the real description from referenced
-    # ATS embed URLs before trusting the result.
+    # yield short "successful" extractions. When suspicious, try to recover
+    # the real description from referenced ATS embed URLs.
     suspicious, reasons = extraction_suspicion(html_text, text, method)
     if suspicious:
         record["extraction_suspicious"] = True
@@ -260,9 +248,8 @@ def download_job(job: dict[str, Any], throttle: DomainThrottle,
             record["recovered_with"] = "ats-embed"
             record["extraction_suspicion_reasons"] = reasons + ["recovered"]
         else:
-            # Recovery failed: do not report a shell extraction as a valid
-            # success. Route to review instead of letting the AI evaluate
-            # truncated text.
+            # Recovery failed: route to review instead of letting the AI
+            # evaluate a shell extraction.
             record["download_status"] = "failed"
             record["error_kind"] = "embed_shell_unrecovered"
             record["download_error"] = (
@@ -286,8 +273,8 @@ def _attempt_recovery(html_text: str, url: str, throttle: DomainThrottle,
 
     Fetches only public content referenced by the page, through the shared
     fetch primitive with the caller's throttle and opener. The headless
-    browser is only used as a last resort, mirroring the javascript_required
-    path, and never to bypass access restrictions."""
+    browser is only a last resort, never to bypass access restrictions.
+    """
 
     def fetch(candidate: str) -> str | None:
         try:
@@ -348,8 +335,8 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             counter["done"] += 1
             n = counter["done"]
 
-        # Cache reuse: same URL, unchanged content and a cache entry produced
-        # by the current downloader version -> skip the download.
+        # Cache reuse: same URL, unchanged content, current downloader
+        # version -> skip the download.
         cached = existing_descriptions.get(key)
         url = str(job.get("url") or "").strip()
         if (
@@ -368,11 +355,10 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             record["cache_hit"] = True
             return record
 
-        # Permanent-failure caching: 401/403/404/410 and other non-self-
-        # healing failures recorded on a previous run are NOT re-downloaded
-        # (they will not fix themselves, and re-fetching wastes bandwidth and
-        # hammers the site). Temporary failures (429/5xx/timeouts/network)
-        # are retried on every run. --refresh overrides everything.
+        # Permanent-failure caching: 401/403/404/410 from a previous run are
+        # NOT re-downloaded (they will not fix themselves). Temporary
+        # failures (429/5xx/timeouts/network) are retried every run.
+        # --refresh overrides everything.
         if (
             not refresh
             and cached
@@ -411,10 +397,9 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             record = fut.result()
             results[job_key(record)] = record
 
-    # Merge with previous cache entries:
-    # - a failed re-download never overwrites a good cached description
-    # - permanent failures from previous runs are carried forward so later
-    #   runs skip them without re-fetching
+    # Merge with previous cache entries: a failed re-download never
+    # overwrites a good cached description; permanent failures from
+    # previous runs are carried forward.
     merged: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
     for job in jobs:
         key = job_key(job)
@@ -424,8 +409,7 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             merged[key] = new
         elif old and old.get("download_status") == "success" \
                 and _cache_version_ok(old):
-            # Fresh attempt failed; keep the old successful description
-            # (only when it came from the current downloader version).
+            # Fresh attempt failed; keep the old successful description.
             old = dict(old)
             old["download_status"] = "cached"
             old["cache_hit"] = True
@@ -440,7 +424,7 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
                 and _cache_version_ok(old)
             ):
                 # Permanent failure known from before: keep the original
-                # diagnosis instead of overwriting it with a fresh attempt.
+                # diagnosis.
                 old = dict(old)
                 old["cache_hit"] = True
                 old.setdefault(

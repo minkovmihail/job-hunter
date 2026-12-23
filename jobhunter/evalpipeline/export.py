@@ -1,11 +1,9 @@
 """Export evaluated jobs to approved/rejected/review JSON files.
 
-The AI verdict covers three checks (location, language, profile fit). A job
-is approved only when all three sub-decisions are "compatible"; it is
-rejected when any is "incompatible"; everything else (uncertain, AI error,
-missing description) goes to review. Each record carries the full
-``location_evaluation`` sub-object plus a human-readable ``decision_reason``
-used by the HTML report.
+The AI verdict covers three checks (location, language, profile fit): a
+job is approved only when all three sub-decisions are "compatible",
+rejected when any is "incompatible"; everything else (uncertain, AI
+error, missing description) goes to review.
 """
 from __future__ import annotations
 
@@ -27,9 +25,7 @@ _CHECK_LABELS = {
 def _decision_reason(ev: dict[str, Any]) -> str:
     """Human-readable summary of the combined verdict for one job.
 
-    For compatible/incompatible: lists only the checks that drove the verdict
-    (incompatible ones for a rejection; uncertain ones for an uncertain
-    review). For uncertain: lists the uncertain checks. Never invents
+    Lists only the checks that drove the verdict; never invents
     reasoning — only the model's own ``reasoning`` strings are shown.
     """
     decision = ev.get("decision")
@@ -83,8 +79,7 @@ def export_decisions(jobs: list[dict[str, Any]],
             rejected.append(record)
         else:
             # uncertain, AI error, no description, or not yet evaluated
-            record["review_reason"] = (
-                ev.get("error") if status == "error"
+            record["review_reason"] = (                ev.get("error") if status == "error"
                 else "no successfully downloaded description" if status == "no_description"
                 else _decision_reason(ev) if decision else "not evaluated"
             )

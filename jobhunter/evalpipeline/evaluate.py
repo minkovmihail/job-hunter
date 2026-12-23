@@ -24,11 +24,9 @@ from jobhunter.common.json_io import load_json, now_iso, write_json
 
 from .config import AI_MAX_RETRIES
 
-# Prompt version: cache invalidation for evaluations. v3: single combined AI
-# call now also checks language requirements and candidate profile fit
-# (location/language/profile_fit sub-decisions + combined decision). v2:
-# citizenship / security-clearance requirements explicitly classified as
-# work_authorization restrictions, and the extractor gained embed-shell recovery.
+# Prompt version for cache invalidation. v3: single combined AI call now
+# also checks language requirements and candidate profile fit (v2:
+# citizenship/clearance requirements classified as work_authorization).
 PROMPT_VERSION = "loc-eval-v3"
 
 
@@ -108,10 +106,8 @@ def phase_evaluate(jobs: list[dict[str, Any]],
                    progress: Callable[[str], None] | None = None) -> dict[str, dict[str, Any]]:
     """Run the sequential AI evaluation phase. Returns {job_key: evaluation}.
 
-    Evaluations are strictly sequential: one AI request at a time, in input
-    order. `client` only needs a `.chat(system, user)` method. Cache
-    invalidation uses the location prefs hash plus the candidate-profile
-    (languages + profile description) hash.
+    Evaluations are strictly sequential: one AI request at a time, in
+    input order. `client` only needs a `.chat(system, user)` method.
     """
     emit = progress or (lambda msg: print(msg, flush=True))
     to_eval = [(job, descriptions.get(job_key(job))) for job in jobs]

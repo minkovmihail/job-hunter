@@ -35,10 +35,8 @@ def load_shard(path: Path) -> dict[str, str]:
 def fold(value: str) -> str:
     """Mirror the site's fold(): lowercase, NFKD, drop only U+0300-U+036F.
 
-    The site JS is ``s.toLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "")``.
-    NFKD (not NFD) expands compatibility characters (e.g. ``…`` -> ``...``,
-    ``\\xa0`` -> space, full-width forms), and only combining marks in the
-    U+0300-U+036F block are removed (not every ``Mn`` character).
+    NFKD (not NFD) expands compatibility characters, and only combining
+    marks in the U+0300-U+036F block are removed (not every ``Mn``).
     """
     value = unicodedata.normalize("NFKD", value.lower())
     return "".join(ch for ch in value if not ("\u0300" <= ch <= "\u036f"))
@@ -57,9 +55,9 @@ THROTTLE = DomainThrottle(min_interval=1.0)
 def query_tokens(query: str) -> list[str]:
     """Tokenize a query exactly like the site's terms().
 
-    Site: ``fold(q).split(/[^a-z0-9+#.]+/)`` then strip leading/trailing dots,
-    drop empty/stop words, and deduplicate (first occurrence wins, order kept).
-    Unlike ``[a-z0-9]+`` findall, ``+``, ``#`` and ``.`` are kept INSIDE tokens.
+    Split on non-alnum, strip edge dots, drop empty/stop words, dedupe
+    (first occurrence wins). Unlike ``[a-z0-9]+`` findall, ``+``, ``#``
+    and ``.`` are kept INSIDE tokens.
     """
     folded = fold(query)
     tokens: list[str] = []
@@ -75,8 +73,7 @@ def query_tokens(query: str) -> list[str]:
 def shard_name(token: str) -> str:
     """Mirror the site's shardName(): first two chars, non-alnum -> ``_``.
 
-    One-character tokens get a trailing ``_`` pad (e.g. ``r`` -> ``r_``) so the
-    shard file name always has two characters.
+    One-character tokens get a trailing ``_`` pad (e.g. ``r`` -> ``r_``).
     """
     name = "".join(ch if ch.isascii() and ch.isalnum() else "_" for ch in token[:2])
     return name if len(name) == 2 else name + "_"
@@ -93,11 +90,10 @@ def hits_for_prefix(shard: dict[str, str], prefix: str) -> set[int]:
 def search_jobs(dataset: dict[str, Any], shard_dir: Path, query: str) -> list[dict[str, Any]]:
     """Reproduce the site's search: each token must match title/company or index.
 
-    Mirrors the site's matchQ(): a job matches when EVERY query token matches
-    the folded title+company substring (``j.k``) OR the job's posting ID is in
-    that token's word-index hit set. Jobs without an ``n`` posting ID can only
-    match via title/company. One-character tokens never match via the index
-    (the site's wordHits() returns an empty set for them).
+    Mirrors the site's matchQ(): a job matches when EVERY query token
+    matches the folded title+company substring OR the job's posting ID is
+    in that token's word-index hit set. Jobs without an ``n`` posting ID
+    can only match via title/company; 1-char tokens never match via index.
     """
     tokens = query_tokens(query)
     jobs = dataset.get("jobs", [])
@@ -133,11 +129,9 @@ def search_jobs(dataset: dict[str, Any], shard_dir: Path, query: str) -> list[di
 def ensure_query_shards(query: str, shard_dir: Path, refresh: bool = False) -> None:
     """Download RemoteJobDaily index shards needed by query.
 
-    With ``refresh=False`` (default), only missing shards are downloaded and
-    existing cached files are validated and reused. With ``refresh=True``,
-    every needed shard is re-downloaded and overwritten, ignoring any cached
-    copy — the collectors use this so a run never matches against a stale
-    word index (the site's index grows as new jobs are posted).
+    ``refresh=False`` (default) reuses validated cached shards;
+    ``refresh=True`` re-downloads everything, ignoring the cache (the
+    collectors always use True so runs never match against a stale index).
     """
     shard_dir.mkdir(parents=True, exist_ok=True)
     names = sorted({shard_name(token) for token in query_tokens(query) if len(token) >= 2})
@@ -163,12 +157,9 @@ def matching_job_keys(
 ) -> tuple[set[str], set[str]]:
     """Return source posting IDs and URLs for jobs matching any include query.
 
-    URLs are essential because some current RemoteJobDaily records no longer
-    expose the numeric ``n`` posting ID. Each configured query is ANDed across
-    its tokens; the configured query list is ORed.
-
-    ``refresh`` is forwarded to :func:`ensure_query_shards`: True re-downloads
-    every shard (ignoring the cache), False reuses cached shards.
+    URLs are essential because some current records no longer expose the
+    numeric ``n`` posting ID. Each query is ANDed across its tokens; the
+    query list is ORed. ``refresh`` is forwarded to ensure_query_shards.
     """
     ids: set[str] = set()
     urls: set[str] = set()

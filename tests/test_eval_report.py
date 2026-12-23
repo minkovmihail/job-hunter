@@ -95,8 +95,7 @@ class TestHtmlReport(unittest.TestCase):
         self.assertIn("<th>Reason</th>", review)
         self.assertIn("uncertain", review)
         self.assertIn("AI down", review)
-        # The Reason column exists in every section (approved/rejected show
-        # the decision reason; review shows the review reason).
+        # The Reason column exists in every section.
         approved = html[html.index('id="approved"'):html.index('id="review"')]
         self.assertIn("<th>Reason</th>", approved)
 

@@ -120,7 +120,6 @@ def main(argv: list[str] | None = None) -> int:
             if isinstance(rec, dict):
                 existing_desc[job_key(rec)] = rec
 
-    # ---- Phase 1: download ----
     if args.skip_download:
         print("\nPHASE 1: DOWNLOADING DESCRIPTIONS — skipped (--skip-download)")
         descriptions = existing_desc
@@ -139,7 +138,6 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 1
 
-    # ---- Resolve AI configuration ----
     try:
         ai_config = resolve_ai_config(root, llm_config_path)
     except AIConfigError as exc:
@@ -167,16 +165,13 @@ def main(argv: list[str] | None = None) -> int:
 
     client = AIClient(ai_config)
 
-    # ---- Phase 2: sequential evaluation ----
     evaluations = phase_evaluate(
         jobs, downloadable, prefs, evaluations_path, args.reevaluate, client,
         profile,
     )
 
-    # ---- Exports ----
     paths = export_decisions(jobs, downloadable, evaluations, out_dir)
 
-    # ---- HTML report ----
     html_path = None
     if args.no_html:
         print("\nHTML report: skipped (--no-html)")
@@ -184,7 +179,6 @@ def main(argv: list[str] | None = None) -> int:
         html_path = write_html_report(out_dir)
         print(f"\nHTML report: {html_path}")
 
-    # ---- Summary ----
     compatible = sum(1 for e in evaluations.values() if e.get("decision") == "compatible")
     incompatible = sum(1 for e in evaluations.values() if e.get("decision") == "incompatible")
     uncertain = sum(1 for e in evaluations.values()

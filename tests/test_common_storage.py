@@ -1,6 +1,5 @@
 """Tests for jobhunter.common.storage: deterministic evaluation, dedup,
-SQLite ingestion and shortlist export. Proves the behavior is unchanged
-after the move into the common package.
+SQLite ingestion and shortlist export.
 """
 import json
 import tempfile

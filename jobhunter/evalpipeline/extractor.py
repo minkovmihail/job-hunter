@@ -3,9 +3,7 @@
 Takes the raw HTML of a job page and returns (text, method). Extraction
 methods, in priority order: json-ld, platform:* selectors, microdata,
 container, generic-body, block-render (no-bs4 fallback), meta-description.
-
-bs4/lxml remain optional: if unavailable, the regex-based passes still work
-(graceful degradation, exactly as before the package split).
+bs4/lxml are optional: if unavailable, the regex-based passes still work.
 """
 from __future__ import annotations
 
@@ -238,10 +236,9 @@ def _classify_extraction_failure(html: str, best_text: str) -> str:
         return "cookie_wall"
     if _JS_REQUIRED_RE.search(html):
         return "javascript_required"
-    # A nearly-empty body hosted by a JavaScript app framework: the content
-    # is rendered client-side, so the plain fetch cannot contain it. Only
-    # treat it as JS-required when there is real evidence of client-side
-    # rendering; a bare empty body is a broken/empty page instead.
+    # A nearly-empty body hosted by a JS app framework: content is rendered
+    # client-side. Only treat as JS-required with real evidence of
+    # client-side rendering; a bare empty body is a broken/empty page.
     body_m = re.search(r"<body\b[^>]*>(.*)</body\s*>", html, re.IGNORECASE | re.DOTALL)
     body = body_m.group(1) if body_m else html
     text_len = len(_clean_text(_strip_tags(_COMMENT_RE.sub(" ", body))))
@@ -255,19 +252,10 @@ def _classify_extraction_failure(html: str, best_text: str) -> str:
 def extract_description(html: str) -> tuple[str, str]:
     """Extract the main job description from a job page.
 
-    Returns (text, method). Raises ExtractionError (a ValueError subclass
-    with a `.kind` classification) when no meaningful description can be
-    found. Never returns navigation-only or cookie-notice content as a
-    valid description: the caller must enforce a minimum length.
-
-    Extraction methods, in priority order:
-      json-ld            JSON-LD JobPosting structured data
-      platform:*         platform-specific containers (Indeed, LinkedIn, ...)
-      microdata          itemprop="description"
-      container          well-known description containers by id/class
-      generic-body       whole-body render with chrome elements removed
-      block-render       regex block render (no-bs4 fallback)
-      meta-description   meta/og description (last resort, may be truncated)
+    Returns (text, method). Raises ExtractionError (with a `.kind`
+    classification) when no meaningful description can be found.
+    Extraction methods, in priority order: json-ld, platform:* selectors,
+    microdata, container, generic-body, block-render, meta-description.
     """
     if not html or not html.strip():
         raise ExtractionError("Empty HTML content", kind="empty_html")
@@ -334,14 +322,13 @@ def extract_description(html: str) -> tuple[str, str]:
     add(0, _render_block(body), "block-render")
 
     # Prefer higher-priority methods; within a method prefer the longest.
-    bonus, best_text, best_method = max(
-        candidates, key=lambda c: c[0] + len(c[1])
+    bonus, best_text, best_method = max(        candidates, key=lambda c: c[0] + len(c[1])
     ) if candidates else (0, "", "")
     best_text = best_text.strip()
 
     if len(best_text) < MIN_DESCRIPTION_CHARS or _looks_like_page_chrome(best_text):
-        # Last resort: meta description (may be a truncated summary, but it
-        # is real content and clearly labelled in the report).
+        # Last resort: meta description (may be truncated, but it is real
+        # content and clearly labelled in the report).
         meta = _meta_description(html)
         if (
             len(meta) >= MIN_DESCRIPTION_CHARS

@@ -1,26 +1,10 @@
 """Unit tests for the jobgether.com collector.
 
-Covers the site-specific pieces that must stay in sync with the real
-Jobgether API (verified against live responses):
-
-- ``fetcher``: API URL building (params, page omission, postedWithin
-  range) + response-envelope parsing (jobs list, hasMore, malformed
-  bodies)
-- ``parser``: offer parsing (identity validation, location geo-string
-  → regions mapping, experience/contract/jobFunctions/salaryRange
-  field handling), salary-range reference parser
-- ``filters``: keyword gate semantics (API search includes skills) and
-  the delegation to the shared deterministic evaluate()
-- ``collector``: offer normalization + location/regions derivation,
-  pagination stop conditions (hasMore, stale offer on page 2+, empty
-  page, MAX_PAGES guard), first-page FetchError propagation, and a full
-  end-to-end ``run_pipeline()`` against a temporary repo root with a
-  stubbed ``fetch_text`` (no network access).
-
-JSON fixtures mirror the real API response shape (see parser.py
-docstring), including its quirks: ``postedAt`` full ISO timestamps,
-comma-separated geo location strings, empty ``experience``, absent
-``salaryRange`` unless salary filters were sent.
+Covers fetcher URL/envelope parsing, parser offer parsing, filters
+keyword-gate semantics, and collector normalization, pagination stop
+conditions, and end-to-end run_pipeline() against a temp repo root with
+a stubbed fetch_text (no network access). JSON fixtures mirror the real
+API response shape (see parser.py docstring).
 """
 from __future__ import annotations
 
@@ -64,9 +48,7 @@ from jobhunter.collectors.jobgether.parser import (
 NOW = datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc)
 
 
-# ---------------------------------------------------------------------------
 # JSON fixtures mirroring the real API response (see parser.py docstring).
-# ---------------------------------------------------------------------------
 
 def _offer(job_id: str = "6b2b24d929a150d73599989d",
            title: str = "Senior Angular Developer",
@@ -101,9 +83,7 @@ def _page(jobs: list[dict], *, page: int = 1, has_more: bool = True) -> str:
     })
 
 
-# ---------------------------------------------------------------------------
 # fetcher.py — API URL building and envelope parsing
-# ---------------------------------------------------------------------------
 
 class TestFetcher(unittest.TestCase):
     def test_build_search_url_defaults(self):
@@ -168,9 +148,7 @@ class TestFetcher(unittest.TestCase):
         self.assertFalse(parsed["has_more"])
 
 
-# ---------------------------------------------------------------------------
 # parser.py — offer parsing
-# ---------------------------------------------------------------------------
 
 class TestParseOffer(unittest.TestCase):
     def test_parse_offer_fields(self):
@@ -261,9 +239,7 @@ class TestSalaryRange(unittest.TestCase):
         self.assertEqual(salary_text("65760-65760 USD"), "65760-65760 USD")
 
 
-# ---------------------------------------------------------------------------
 # filters.py — keyword gate + delegation
-# ---------------------------------------------------------------------------
 
 def _job(**overrides) -> dict:
     job = {
@@ -292,8 +268,8 @@ def _job(**overrides) -> dict:
 
 class TestFilters(unittest.TestCase):
     def test_skills_match_wins_over_shared_evaluate(self):
-        # API search covers job functions (skills); the shared evaluate()
-        # (title+company only) must not reject a skills-only match.
+        # API search covers skills; the shared evaluate() must not reject
+        # a skills-only match.
         job = _job(title="Backend Engineer", company="OtherCo",
                    skills=["React Native"])
         reasons = evaluate_jobgether(job, {"include_keywords": ["react"]}, NOW)
@@ -324,8 +300,7 @@ class TestFilters(unittest.TestCase):
         self.assertEqual(evaluate_jobgether(_job(), cfg, NOW), [])
 
     def test_location_geo_string_is_not_matched(self):
-        # location_geo must not leak into the location filter (the shared
-        # evaluate() only sees location="Remote").
+        # location_geo must not leak into the location filter.
         cfg = {"include_keywords": [], "locations": ["Europe"]}
         reasons = evaluate_jobgether(_job(location="Remote"), cfg, NOW)
         self.assertIn("location_not_allowed", reasons)
@@ -363,9 +338,7 @@ class TestFilters(unittest.TestCase):
         self.assertIn("excluded_keyword:angular", reasons)
 
 
-# ---------------------------------------------------------------------------
 # collector.py — normalization + helpers
-# ---------------------------------------------------------------------------
 
 class TestNormalize(unittest.TestCase):
     def test_normalize_job_schema(self):
@@ -438,9 +411,7 @@ class TestIsTooOld(unittest.TestCase):
         self.assertFalse(_page_has_stale(offers[:1], NOW, {"posted_within_days": 2}))
 
 
-# ---------------------------------------------------------------------------
 # collector._crawl_keyword — pagination + stop conditions
-# ---------------------------------------------------------------------------
 
 class TestCrawlKeyword(unittest.TestCase):
     def setUp(self):
@@ -477,8 +448,7 @@ class TestCrawlKeyword(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
 
     def test_stale_offer_on_page_2_stops_crawl(self):
-        # Newest-first: page 2 has an offer older than the 2-day window,
-        # so the crawl must stop without fetching page 3.
+        # Newest-first: a stale page-2 offer must stop the crawl (no page 3).
         self.pages[1] = _page([_offer("1")], has_more=True)
         self.pages[2] = _page([_offer("2", posted_at="2026-12-01T10:30:00.000Z")], has_more=True)
         self.pages[3] = _page([_offer("3")], has_more=False)
@@ -487,8 +457,7 @@ class TestCrawlKeyword(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)  # page 3 never fetched
 
     def test_stale_offer_on_page_1_does_not_stop(self):
-        # Page 1 may carry pinned offers in a non-strict order: never
-        # stop on a stale page-1 offer.
+        # Page 1 may carry pinned offers: never stop on a stale page-1 offer.
         self.pages[1] = _page([_offer("1"), _offer("2", posted_at="2026-11-01T10:30:00.000Z")],
                               has_more=True)
         self.pages[2] = _page([_offer("3")], has_more=False)
@@ -545,8 +514,7 @@ class TestCrawlKeyword(unittest.TestCase):
         self.assertIn("WARNING", stderr.getvalue())
 
     def test_no_window_configured_crawls_all_pages(self):
-        # Without posted_within_days there is no stale stop and no
-        # server-side window: the crawl runs to hasMore=False.
+        # Without posted_within_days: no stale stop; crawl runs to hasMore=False.
         self.cfg = {}
         self.pages[1] = _page([_offer("1")], has_more=True)
         self.pages[2] = _page([_offer("2", posted_at="2026-11-01T10:30:00.000Z")], has_more=True)
@@ -557,8 +525,7 @@ class TestCrawlKeyword(unittest.TestCase):
         self.assertNotIn("postedWithin", self.calls[0])  # no server-side window
 
     def test_max_pages_guard(self):
-        # Malformed pagination (hasMore always True): the MAX_PAGES cap
-        # (10) ends the crawl instead of looping forever.
+        # Malformed pagination (hasMore always True): MAX_PAGES ends the crawl.
         for page in range(1, 12):
             self.pages[page] = _page([_offer(str(page))], has_more=True)
         offers = _crawl_keyword("angular", NOW, self.cfg)
@@ -566,9 +533,7 @@ class TestCrawlKeyword(unittest.TestCase):
         self.assertEqual(len(self.calls), 10)
 
 
-# ---------------------------------------------------------------------------
 # collector.run_pipeline — end-to-end against a temp repo root
-# ---------------------------------------------------------------------------
 
 class TestRunPipeline(unittest.TestCase):
     def setUp(self):
@@ -671,8 +636,8 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(self._read("data/processed/all_jobs.json")["count"], 1)
 
     def test_skills_only_match_counts_as_keyword_match(self):
-        # The API search covers job functions; a skills-only match must
-        # not be rejected as no_include_keyword_match.
+        # API search covers skills; a skills-only match must not be
+        # rejected as no_include_keyword_match.
         offer = _offer("797", title="Backend Engineer", company="OtherCo",
                        functions=["React Native"])
         cfg = dict(self.cfg, include_keywords=["react"])
@@ -682,8 +647,8 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(code, 0, self.stderr.getvalue())
         kw = self._read("data/processed/keyword_matches.json")
         self.assertEqual(kw["count"], 1)
-        # The shared evaluate() (title+company only) rejects it, but the
-        # skills-aware gate keeps it out of the rejection reasons.
+        # The shared evaluate() rejects it, but the skills-aware gate
+        # keeps it out of the rejection reasons.
         rejected = self._read("data/processed/rejected_jobs.json")
         self.assertEqual(rejected["count"], 0)
         shortlist = self._read("data/processed/shortlist.json")
@@ -781,8 +746,8 @@ class TestRunPipeline(unittest.TestCase):
         self.assertIn("JOB_HUNTER_ROOT", self.stderr.getvalue())
 
     def test_duplicate_offers_across_keywords_unioned_by_id(self):
-        # The API may return the same offer id on several keyword searches;
-        # the union must keep one entry per id.
+        # The API may repeat the same offer id across searches; the union
+        # keeps one entry per id.
         self.cfg["include_keywords"] = ["angular", "react"]
         (self.root / "config" / "filters.json").write_text(
             json.dumps(self.cfg), encoding="utf-8"

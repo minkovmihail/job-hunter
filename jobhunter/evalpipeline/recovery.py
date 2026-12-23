@@ -1,22 +1,12 @@
 """Generic ATS-embed recovery for shell job pages.
 
-When the completeness guard flags an extraction as suspicious (page shell,
-"Loading..." placeholder, tiny text on a large page), the real description
-usually lives in an embedded ATS widget that renders client-side. This
-module recovers it generically — no per-provider registry:
-
-1. Collect ATS-host URLs referenced by the shell page (iframe/script src,
-   links, bare URLs).
-2. Fetch each candidate and extract a description.
-3. Second hop: ATS loader scripts (e.g. Greenhouse's ``job_board/js``) are
-   JavaScript payloads that contain the real embed URL as a bare string.
-   URLs found inside fetched content are retried, with a job token from the
-   original page URL appended when available (Greenhouse embeds address a
-   single job via ``?token=<job id>``).
-
-Fetches go through the shared fetch primitive with the caller's throttle and
-opener, so politeness and testability are preserved. Everything fetched is
-public job content; access restrictions are never bypassed.
+When the completeness guard flags an extraction as suspicious, the real
+description usually lives in an embedded ATS widget that renders
+client-side. Recovery is generic (no per-provider registry): collect ATS
+URLs referenced by the shell page, fetch each, then do a second hop
+through fetched ATS loader scripts to find the real embed URL. All
+fetches are public content via the shared fetch primitive; access
+restrictions are never bypassed.
 """
 from __future__ import annotations
 
@@ -35,11 +25,9 @@ _JOB_ID_PARAM_RE = re.compile(
     re.IGNORECASE,
 )
 
-# ATS loader scripts are JavaScript payloads (e.g. Greenhouse's
-# ``job_board/js``): fetching them is useful for hop 2 (they contain the
-# real embed URL), but their bodies must never be accepted as the
-# description. A body that looks like JS code is rejected as a description
-# candidate while still being scanned for embedded URLs.
+# ATS loader scripts are JavaScript payloads containing the real embed URL
+# (useful for hop 2), but their bodies are never accepted as descriptions —
+# bodies that look like JS code are rejected while still scanned for URLs.
 _JS_BODY_RE = re.compile(
     r"^\s*(?:var|let|const|window\.|document\.|!function|\(function|;\s*\()"
     r"|^\s*[A-Za-z_$][\w$]*\s*=\s*\{",
@@ -99,11 +87,9 @@ def find_job_id_candidates(job_url: str, shell_html: str = "") -> list[str]:
 def _tokenized_variants(url: str, job_ids: list[str]) -> list[str]:
     """Fetch variants of a discovered ATS URL, best guesses first.
 
-    ATS embed widgets address a single job posting via a query parameter
-    (Greenhouse uses ``token=<job id>``). The job id is taken from the
-    original job URL, so a tokenized variant of the real embed URL usually
-    hits directly; the untokenized URL (board/listing page) stays as a
-    fallback."""
+    ATS embed widgets address a single job via a query parameter
+    (Greenhouse uses ``token=<job id>``), taken from the original job URL;
+    the untokenized URL stays as a fallback."""
     if not job_ids:
         return [url]
     parsed = urllib.parse.urlparse(url)
@@ -181,8 +167,7 @@ def recover_description(shell_html: str, job_url: str,
 
     # Hop 1: ATS URLs referenced directly by the shell page, single-job
     # embed endpoints first. A board/listing page is only a fallback: when
-    # it was the sole hit, continue to hop 2 (the loader script usually
-    # references the real single-job embed URL) before accepting it.
+    # it was the sole hit, continue to hop 2 before accepting it.
     fallback_best: tuple[str, str] | None = None
     for url in candidates:
         if budget <= 0:
@@ -198,10 +183,8 @@ def recover_description(shell_html: str, job_url: str,
         return best
 
     # Hop 2: ATS URLs referenced inside the fetched content (loader JS
-    # payloads embed the real widget URL as a bare string). Job-relatedness
-    # filtering applies here too, so bare ATS hostnames (e.g. a
-    # ``targetDomain`` setting) are not fetched. Single-job embed endpoints
-    # (with tokenized variants of the discovered job id) are tried before
+    # payloads embed the real widget URL as a bare string). Single-job
+    # embed endpoints (with tokenized variants) are tried before
     # board/listing URLs, which are the final fallback.
     seen = set(candidates)
     ordered: list[str] = []

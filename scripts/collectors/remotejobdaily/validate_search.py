@@ -2,14 +2,10 @@
 """
 Validate search-index matching against the original RemoteJobDaily website.
 
-Set-level parity check: runs the faithful reimplementation of the site's search
-JS (site_search_sim.js, extracted from the live site and verified
-byte-identical to the JS embedded in the local snapshot) against the SAME
-snapshot and shards used by the Python implementation, then compares the
-matched posting-ID SETS (and the titles of jobs without a numeric ID) for every
-query. Unit tests alone cannot establish parity; this script does.
-
-Requires `node` on PATH. Exit code is non-zero if any query diverges.
+Set-level parity check: runs the faithful reimplementation of the site's
+search JS (site_search_sim.js) against the same snapshot and shards as the
+Python implementation, then compares matched posting-ID SETS for every
+query. Requires `node` on PATH; non-zero exit if any query diverges.
 """
 from __future__ import annotations
 
@@ -31,9 +27,9 @@ except RootError as exc:
 
 SIMULATOR = Path(__file__).resolve().parent / "site_search_sim.js"
 
-# Queries cover the required behaviours plus edge cases:
-#   plain keywords, multi-word AND, stop-word-only, accent folding,
-#   in-word +/#/., dot handling, one-character tokens, NFKD ellipsis expansion.
+# Queries cover the required behaviours plus edge cases: plain keywords,
+# multi-word AND, stop-word-only, accent folding, in-word +/#/., dot
+# handling, one-character tokens, NFKD ellipsis expansion.
 TEST_QUERIES = [
     "angular", "react", "python",
     "python developer", "c++ developer", "c# .net", "api+ui",

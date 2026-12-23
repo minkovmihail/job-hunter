@@ -1,10 +1,8 @@
 """Tests for jobhunter.evalpipeline.completeness (embed-shell guard) and
 jobhunter.evalpipeline.recovery (generic ATS-embed recovery).
 
-Regression context: a Greenhouse-embed shell page ("Loading..." + marketing
-text) used to be extracted as a 'successful' description, so the AI never
-saw the real job text (which contained a U.S. citizenship requirement) and
-wrongly approved the job.
+Regression context: an ATS-embed shell page used to be extracted as a
+'successful' description, so the AI never saw the real job text.
 """
 import unittest
 import unittest.mock
@@ -26,10 +24,9 @@ from jobhunter.evalpipeline.recovery import (
 )
 
 
-# Real-world-shaped fixtures. The shell mirrors the Seneca Holdings embed
-# page: "Loading..." placeholder, marketing copy, Greenhouse loader script,
-# gh_jid in the URL. The loader JS contains the real embed URL as a bare
-# string; the embed page contains the actual description.
+# Real-world-shaped fixtures: shell page with "Loading..." placeholder and
+# Greenhouse loader script; loader JS contains the real embed URL, and the
+# embed page contains the actual description.
 SHELL_HTML = """<html><head><title>Jobs</title></head><body>
 <div class="careers-content">
 Jobs David Oei 2025-09-05T13:43:32+00:00
@@ -270,8 +267,8 @@ class TestDownloadJobRecovery(unittest.TestCase):
         self.assertIn("HSPD-12", record["description_text"])
 
     def test_unrecoverable_shell_goes_to_failed_not_success(self):
-        # No ATS URLs referenced at all: recovery impossible. The shell text
-        # must NOT be reported as a valid success (that was the bug).
+        # No ATS URLs referenced: recovery impossible, and the shell text must
+        # NOT be reported as a valid success.
         shell = ("<html><body><div>"
                  "Jobs David Oei 2025-09-05T13:43:32+00:00\nLoading...\n"
                  + "Marketing copy paragraph. " * 20

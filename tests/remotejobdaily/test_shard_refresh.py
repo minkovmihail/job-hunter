@@ -1,12 +1,9 @@
 """Regression tests for search-index shard refresh semantics.
 
-Bug this guards: the remotejobdaily collector used to reuse cached shards
-from previous runs (``ensure_query_shards`` skipped any shard whose file
-already existed). The site's word index grows as new jobs are posted, so a
-stale cache silently dropped keyword matches for new jobs — runs returned
-yesterday's keyword results instead of today's. Deleting /data/raw "fixed"
-it by forcing a re-download. Collectors must now refresh everything on every
-run, regardless of cached data from previous runs.
+Bug this guards: collectors used to reuse cached shards from previous runs;
+since the site's word index grows with new postings, a stale cache silently
+dropped keyword matches for new jobs. Collectors must refresh every shard
+on every run.
 """
 import json
 import tempfile

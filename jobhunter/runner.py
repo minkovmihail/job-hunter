@@ -1,19 +1,8 @@
 """Generic collector runner for the job-hunter pipeline.
 
 Collectors live in ``jobhunter/collectors/<name>/`` and must provide a
-collector.py exposing NAME (str) and run() -> int (see
-jobhunter/collectors/__init__.py for the contract).
-
-Usage:
-  python3 scripts/update_jobs.py                      # run all collectors
-  python3 scripts/update_jobs.py --collector remotejobdaily
-  python3 scripts/update_jobs.py --list               # list collectors
-
-Exit codes:
-  0  all selected collectors succeeded
-  1  at least one collector failed (or discovery/CLI error)
-  2  unknown collector name
-  130 interrupted by user
+collector.py exposing NAME (str) and run() -> int. Exit codes: 0 = all
+selected succeeded, 1 = failure, 2 = unknown collector, 130 = interrupted.
 """
 from __future__ import annotations
 

@@ -1,44 +1,11 @@
 """HTML parsing for dev.bg listing and detail pages.
 
-Site-specific behavior (verified by manual exploration):
-
-- Search-result cards render inside ``<div class="job-list-item ..."
-  data-job-id="580648">`` blocks (premium cards carry an extra
-  ``is-premium`` class). Per card:
-    * company: ``<span class="company-name hide-for-small ">`` plus the
-      jobads link ``https://dev.bg/company/jobads/<slug>/`` (the slug is
-      the stable detail-page identity)
-    * title: ``<h6 class="job-title ...">``
-    * posted date: ``<span class="date date-with-icon">`` — Bulgarian,
-      year-less ("17 дек." = 17 December; the year is inferred, see
-      :func:`parse_listing_date`)
-    * badges (``<span class="badge ...">`` inside ``tags-wrap``):
-      office/hybrid (pin icon + city text, hybrid adds a
-      ``suffix-hybrid`` span), remote ("Fully Remote", green bold),
-      salary (blue badge, e.g. "3 000 - 6 000 €" with a hidden-text
-      "Нетна заплата" tooltip that must be excluded)
-    * skills: ``tech-stack-item`` images whose ``title`` attribute holds
-      the skill name; each card renders the stack twice (desktop
-      ``hide-for-small`` + ``mobile-only`` copy) → deduplicated, order
-      preserved. Cards may truncate with ``+N more`` spans (ignored).
-- Detail pages (``/company/jobads/<slug>/``) expose:
-    * exact posted date: ``<li class="date-posted"><time
-      datetime="2026-12-17">`` (ISO, no time component)
-    * title ``<h1 class="job-title">``, company ``<span
-      class="company-name ">``, description ``<div class="job_description">``
-      (ends before ``apply-button-wrap``)
-    * tech-stack images (``title=`` attributes) — only inside the
-      ``<div class="tech-stack">`` section (other ``title=`` images are
-      logos)
-    * the job's own badges: ``<span class="badge ...">`` spans inside the
-      main card's ``tags-wrap`` (between the title and the description);
-      ``badges-wrap``/``job-card-badge`` blocks belong to the
-      *related-jobs* sidebar and must never be parsed.
-- Cards beyond the last page render a "Няма резултати" empty state with
-  zero cards and no counter.
-
-All parsing is regex-based over raw HTML (stdlib only); malformed cards
-are skipped with a warning rather than crashing the run.
+Listing cards are ``<div class="job-list-item" data-job-id="...">`` blocks
+with company/title/date/badge spans and tech-stack skill images (rendered
+twice, desktop + mobile — deduplicated). Detail pages add an exact ISO
+posted date, full description, and the main job's badges; the related-jobs
+sidebar must never be parsed. All parsing is regex-based (stdlib only);
+malformed cards are skipped with a warning.
 """
 from __future__ import annotations
 
@@ -47,8 +14,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-# One listing card. The opening div is the card boundary; cards run until
-# the next card or the end of the results container.
+# One listing card; the opening div is the boundary, cards run until the
+# next card or the end of the results container.
 _CARD_RE = re.compile(
     r'<div class="job-list-item[^"]*"\s+data-job-id="(\d+)"\s*>(.*?)(?=<div class="job-list-item[^"]*"\s+data-job-id="|\Z)',
     re.DOTALL,
@@ -93,11 +60,9 @@ def _clean(fragment: str) -> str:
 def parse_listing(html: str) -> list[dict[str, Any]]:
     """Parse job cards from a dev.bg search-result page.
 
-    Returns a list of partial job dicts (source_id, title, company, url,
-    slug, location, contract, salary_text, work_format, regions, skills,
-    posted_text, posted_at, description). Cards that cannot be parsed are
-    skipped; an empty list means "no results on this page" (including the
-    "Няма резултати" empty state).
+    Returns partial job dicts; unparseable cards are skipped. An empty
+    list means "no results on this page" (including the "Няма резултати"
+    empty state).
     """
     if _EMPTY_STATE_RE.search(html):
         return []
@@ -160,10 +125,9 @@ def _parse_card(job_id: str, card: str) -> dict[str, Any] | None:
 def _iter_badge_spans(card: str):
     """Yield (classes, body) for each top-level badge span in a card.
 
-    Badge bodies contain nested ``<span>`` elements (hidden-text,
-    tooltip-title, tooltip text), so a lazy ``.*?</span>`` match would
-    stop at the first nested close. This scanner tracks span nesting
-    depth and yields only complete top-level badge spans.
+    Badge bodies contain nested spans, so a lazy match would stop at the
+    first nested close; this scanner tracks span depth and yields only
+    complete top-level badge spans.
     """
     for m in re.finditer(r'<span class="\s*(badge[^"]*)"[^>]*>', card):
         depth = 1
@@ -186,15 +150,9 @@ def _iter_badge_spans(card: str):
 def _parse_badges(card: str) -> tuple[str, str, str]:
     """Extract (location, work_format, salary_text) from a card's badges.
 
-    Badge variants on search pages:
-    - office: ``badge`` / ``badge no-padding`` — pin icon (alt=city) +
-      city text
-    - hybrid: ``badge hybrid has-tooltip has-hidden-text`` — city text
-      plus a ``suffix-hybrid`` span ("Hybrid") and a tooltip that must
-      be excluded
-    - remote: ``badge green bold remote`` — "Fully Remote"
-    - salary: ``badge blue ...`` — e.g. "3 000 - 6 000 €" plus hidden
-      "Нетна заплата" text and a tooltip that must be excluded
+    Variants: office (pin icon + city), hybrid (city + suffix-hybrid
+    span), remote ("Fully Remote", green bold), salary (blue badge with
+    hidden-text tooltip that must be excluded).
     """
     location = ""
     work_format = ""
@@ -232,13 +190,10 @@ def _parse_badges(card: str) -> tuple[str, str, str]:
 def parse_listing_date(text: str, now: datetime) -> str | None:
     """Convert a year-less listing date ("17 дек.") to an ISO date.
 
-    The site omits the year on listing cards, so the year is inferred as
-    the most recent occurrence of that (month, day) at or before today's
-    calendar date (handles the year-boundary wrap: a "28 дек." card seen
-    on 2 яну is dated to the previous December). "Today" is compared on
-    the calendar date alone, so a card posted earlier the same day is not
-    pushed into the previous year by timezone drift. Returns None when the
-    text cannot be interpreted.
+    The year is inferred as the most recent occurrence of that (month,
+    day) at or before today (handles the year-boundary wrap). Comparison
+    is on the calendar date alone, so timezone drift cannot push a same-day
+    card into the previous year. None when uninterpretable.
     """
     match = _LISTING_DATE_RE.match((text or "").strip())
     if not text or not match:
@@ -263,12 +218,9 @@ def parse_listing_date(text: str, now: datetime) -> str | None:
 def parse_listing_age_days(text: str, now: datetime) -> float | None:
     """Age in days of a year-less listing date, for crawl stop decisions.
 
-    Resolves the date against ``now`` (same calendar-date semantics as
-    :func:`parse_listing_date`) and returns ``floor((now - date).days)``,
-    i.e. 0 for a card posted earlier the same calendar day. Returns None
-    when the text cannot be interpreted (never treated as stale by the
-    crawl stop; the deterministic evaluate() pass rejects unparseable
-    dates as posting_date_unknown).
+    Resolved against ``now`` with the same calendar-date semantics as
+    parse_listing_date(); 0 for a card posted earlier the same day. None
+    when uninterpretable (never treated as stale by the crawl stop).
     """
     iso = parse_listing_date(text, now)
     if not iso:
@@ -281,12 +233,9 @@ def parse_detail(html: str) -> dict[str, Any]:
     """Parse exact metadata from a dev.bg job detail page.
 
     Returns partial fields: title, company, posted_at (ISO date at 00:00
-    UTC, or None), description (full text), skills, location,
-    work_format. Missing fields are omitted/None.
-
-    The main job's own markup (title/company/description/tech-stack/meta
-    list) is parsed; the related-jobs sidebar (badges-wrap blocks with
-    job-card-badge divs) is never touched.
+    UTC or None), description, skills, location, work_format. Only the
+    main job's markup is parsed; the related-jobs sidebar is never
+    touched.
     """
     result: dict[str, Any] = {}
 
@@ -311,9 +260,8 @@ def parse_detail(html: str) -> dict[str, Any]:
         if text:
             result["description"] = text
 
-    # Tech-stack images live inside the <div class="tech-stack"> section,
-    # which immediately precedes the job description; scan that window
-    # (other title= images on the page are logos/related-job cards).
+    # Tech-stack images live in the <div class="tech-stack"> section right
+    # before the description; other title= images on the page are logos.
     i_ts = html.find('<div class="tech-stack">')
     if i_ts != -1:
         i_desc = html.find('<div class="job_description">', i_ts)
@@ -327,10 +275,8 @@ def parse_detail(html: str) -> dict[str, Any]:
             result["skills"] = skills
 
     # The main job card's own badges (tags-wrap between the title and the
-    # description): office/hybrid city badge, remote badge, salary badge.
-    # The related-jobs sidebar (badges-wrap / job-card-badge blocks later
-    # in the page) is never matched because the scan stops at the
-    # description.
+    # description); the scan stops at the description, so the
+    # related-jobs sidebar (badges-wrap blocks) is never matched.
     badge_region = html
     desc_end = html.find('<div class="apply-button-wrap">')
     if desc_end != -1:
