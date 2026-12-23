@@ -26,6 +26,7 @@ ENTRY_POINTS = [
     "jobhunter.collectors.remotejobdaily",
     "jobhunter.collectors.jsgurujobs",
     "jobhunter.collectors.devbg",
+    "jobhunter.collectors.jobgether",
     "scripts/update_jobs.py",
     "scripts/evaluate_job_locations.py",
 ]

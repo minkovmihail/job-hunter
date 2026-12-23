@@ -336,8 +336,8 @@ suitability — those remain stage-1/filter concerns.
 python3 -m unittest discover -s tests -v
 ```
 
-All 215 tests should pass. No test makes real external HTTP or AI requests —
-all network and model interactions are mocked.
+All tests should pass (no test makes real external HTTP or AI requests —
+all network and model interactions are mocked).
 
 ## Troubleshooting
 
@@ -400,10 +400,15 @@ job-hunter/
 │   │   │   ├── fetcher.py      # Site URL builders + listing parsing
 │   │   │   ├── parser.py       # Listing/detail parsing
 │   │   │   └── filters.py      # Keyword filtering on top of shared evaluate()
-│   │   └── devbg/
-│   │       ├── collector.py    # dev.bg collector (fetch, parse, filter, export)
-│   │       ├── fetcher.py      # Site URL builders + results-counter parsing
-│   │       ├── parser.py       # Listing/detail parsing + year-less date inference
+│   │   ├── devbg/
+│   │   │   ├── collector.py    # dev.bg collector (fetch, parse, filter, export)
+│   │   │   ├── fetcher.py      # Site URL builders + results-counter parsing
+│   │   │   ├── parser.py       # Listing/detail parsing + year-less date inference
+│   │   │   └── filters.py      # Keyword filtering on top of shared evaluate()
+│   │   └── jobgether/
+│   │       ├── collector.py    # Jobgether collector (JSON API, fetch, filter, export)
+│   │       ├── fetcher.py      # API URL builders + response-envelope parsing
+│   │       ├── parser.py       # Offer parsing + geo-string → regions mapping
 │   │       └── filters.py      # Keyword filtering on top of shared evaluate()
 │   ├── common/                 # Shared, site-agnostic building blocks
 │   │   ├── __init__.py         # Package docstring (no re-exports)
@@ -446,6 +451,8 @@ job-hunter/
 │   │   └── test_jsgurujobs.py  # Parser/filters/pagination/end-to-end tests
 │   ├── devbg/                  # dev.bg collector tests
 │   │   └── test_devbg.py       # Parser/filters/pagination/end-to-end tests
+│   ├── jobgether/              # Jobgether collector tests
+│   │   └── test_jobgether.py   # Parser/filters/pagination/end-to-end tests
 │   ├── remotejobdaily/         # RemoteJobDaily collector tests
 │       ├── test_update_pipeline.py # Pipeline tests
 │       ├── test_pipeline.py        # Core pipeline tests
