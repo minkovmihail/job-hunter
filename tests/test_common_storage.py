@@ -178,7 +178,7 @@ class TestIngestAndExport(unittest.TestCase):
             db.close()
             self.assertTrue(db_path.exists())
 
-    def test_shortlisted_jobs_returns_only_passing(self):
+    def test_shortlisted_jobs_returns_all_jobs(self):
         now = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
         pass_cfg = _cfg()
         fail_cfg = _cfg(exclude_companies=["example"])

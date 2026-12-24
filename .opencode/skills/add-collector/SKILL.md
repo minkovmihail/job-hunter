@@ -58,8 +58,8 @@ Before writing anything, check what already exists:
 - `jobhunter/common/pipeline.py` — `run_collector`, `load_config(root)`,
   `apply_filters`, `print_step`, `print_summary`.
 - `jobhunter/common/storage.py` — `evaluate(job, cfg, now)` (deterministic
-  rejection reasons), `ingest(jobs, cfg, db_path, now)` (SQLite upsert +
-  `passed_filters` flag), `dedup_key`.
+  rejection reasons), `ingest(jobs, cfg, db_path, now, skip_evaluation=True)`
+  (SQLite upsert; store pre-filtered jobs), `dedup_key`.
 - `jobhunter/common/keywords.py` — `keyword_matches(job, keywords)`
   (skills-aware: title + company + skills).
 - `jobhunter/common/dates.py` — `needs_detail_fetch(job, parse_age, now=...)`,
@@ -187,8 +187,7 @@ Mirror `tests/jsgurujobs/` and `tests/devbg/`:
 - End-to-end: temp dir as repo root via `mock.patch.dict("os.environ",
   {"JOB_HUNTER_ROOT": ...})`, write a temp `config/filters.json`, capture
   stdout/stderr, call `run_pipeline(now=NOW)`, then assert on the SQLite
-  rows (stored payloads, `passed_filters`, rejection reasons) and the
-  printed summary.
+  rows (stored payloads) and the printed summary.
 - Cover: URL building, counter parsing, each badge/field variant, date edge
   cases (wrap, garbage, impossible), pagination stops (counter stop, stale
   stop on page 2+, empty page, first-page FetchError propagates, later-page

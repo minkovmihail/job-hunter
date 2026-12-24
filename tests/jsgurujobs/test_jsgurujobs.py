@@ -561,12 +561,11 @@ class TestRunPipeline(unittest.TestCase):
         return json.loads((self.root / rel).read_text(encoding="utf-8"))
 
     def _db_rows(self):
-        """All stored jobs: (source_id, passed_filters, rejection reasons)."""
+        """All stored jobs: (source_id). Only passing jobs are stored."""
         db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
         try:
             return db.execute(
-                "SELECT source_id, passed_filters, rejection_reasons_json "
-                "FROM jobs ORDER BY source_id").fetchall()
+                "SELECT source_id FROM jobs ORDER BY source_id").fetchall()
         finally:
             db.close()
 
@@ -584,13 +583,12 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(calls[1], "https://jsgurujobs.com/jobs/796")
 
         # SQLite storage updated: the job passes all filters (remote,
-        # worldwide, angular, fresh) and is stored as passed, with its
-        # normalized payload (exact posted date from the detail page).
+        # worldwide, angular, fresh) and is stored with its normalized
+        # payload (exact posted date from the detail page).
         rows = self._db_rows()
         self.assertEqual(len(rows), 1)
-        source_id, passed, reasons_json = rows[0]
-        self.assertEqual((source_id, passed), ("796", 1))
-        self.assertEqual(json.loads(reasons_json), [])
+        source_id = rows[0][0]
+        self.assertEqual(source_id, "796")
 
         db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
         try:
@@ -615,9 +613,7 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(len(calls), 1)  # no detail fetch
 
         rows = self._db_rows()
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0][1], 0)  # rejected
-        self.assertIn("outside_posting_age_window", json.loads(rows[0][2]))
+        self.assertEqual(len(rows), 0)  # rejected jobs are not stored
 
     def test_no_keywords_configured_treats_all_as_matches(self):
         self.cfg["include_keywords"] = []

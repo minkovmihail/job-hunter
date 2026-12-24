@@ -4,7 +4,7 @@ The pieces every collector needs, so each collector.py only contains its
 site-specific steps: ``print_step``, ``run_collector`` (exception → exit
 code mapping), ``load_config``, ``apply_filters`` and ``print_summary``
 (STEP H). Console output is shared; labels and counts are parameters.
-Stage 1 stores everything in SQLite; there are no JSON exports.
+Stage 1 stores only passing jobs in SQLite; there are no JSON exports.
 """
 from __future__ import annotations
 

@@ -250,7 +250,7 @@ def run_pipeline(now: datetime | None = None) -> int:
 
     print_step("F", "Deduplicating and updating SQLite database...")
 
-    stats = ingest(normalized_jobs, config, db_path, now)
+    stats = ingest(passed_jobs, config, db_path, now, skip_evaluation=True)
 
     print_step("F", f"✓ Inserted {stats['inserted']} new jobs, updated {stats['updated']} existing jobs")
 

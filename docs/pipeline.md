@@ -117,17 +117,16 @@ checks title/company text, which can find a few extra matches.
 
 The SQLite database at `data/jobs.sqlite3` is the single source of truth:
 
-- All jobs ever fetched (never deleted)
+- Only jobs that pass all filters are stored
 - One table `jobs`, unique on `(source, dedup_key)`; `dedup_key` is the
   source ID with a URL fallback
 - `first_seen` timestamp (preserved across runs), `last_seen` (updated each
   run)
-- `passed_filters` + rejection reasons from the latest evaluation
 - The full normalized job payload in `job_json`
 
-Stage 2 reads shortlisted jobs (`passed_filters=1`, newest-first) from this
-database — the `jobs` table is never modified by stage 2 (its caches live in
-separate tables, see [docs/ai-evaluation.md](ai-evaluation.md#caching)).
+Stage 2 reads the shortlist from this database — the `jobs` table is never
+modified by stage 2 (its caches live in separate tables, see
+[docs/ai-evaluation.md](ai-evaluation.md#caching)).
 
 ## Output files
 

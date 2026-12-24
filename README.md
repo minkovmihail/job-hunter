@@ -47,7 +47,7 @@ echo 'export JOB_HUNTER_ROOT=/path/to/job-hunter' >> ~/.bashrc
 python3 scripts/update_jobs.py --list
 
 # Review your final job list
-sqlite3 data/jobs.sqlite3 "SELECT source, title FROM jobs WHERE passed_filters=1 ORDER BY posted_at DESC"
+sqlite3 data/jobs.sqlite3 "SELECT source, title FROM jobs ORDER BY posted_at DESC"
 ```
 
 ## Pipeline overview

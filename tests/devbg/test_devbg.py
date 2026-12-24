@@ -813,12 +813,11 @@ class TestRunPipeline(unittest.TestCase):
         return json.loads((self.root / rel).read_text(encoding="utf-8"))
 
     def _db_rows(self):
-        """All stored jobs: (source_id, passed_filters, rejection reasons)."""
+        """All stored jobs: (source_id). Only passing jobs are stored."""
         db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
         try:
             return db.execute(
-                "SELECT source_id, passed_filters, rejection_reasons_json "
-                "FROM jobs ORDER BY source_id").fetchall()
+                "SELECT source_id FROM jobs ORDER BY source_id").fetchall()
         finally:
             db.close()
 
@@ -837,13 +836,12 @@ class TestRunPipeline(unittest.TestCase):
                          "https://dev.bg/company/jobads/acme-senior-angular-developer/")
 
         # SQLite storage updated: the job passes all filters (София,Bulgaria,
-        # Europe, angular) and is stored as passed, with its normalized
-        # payload (exact posted date from the detail page).
+        # Europe, angular) and is stored with its normalized payload (exact
+        # posted date from the detail page).
         rows = self._db_rows()
         self.assertEqual(len(rows), 1)
-        source_id, passed, reasons_json = rows[0]
-        self.assertEqual((source_id, passed), ("580061", 1))
-        self.assertEqual(json.loads(reasons_json), [])
+        source_id = rows[0][0]
+        self.assertEqual(source_id, "580061")
         db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
         try:
             stored = json.loads(db.execute(
@@ -867,10 +865,7 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(len(calls), 1)  # no detail fetch
 
         rows = self._db_rows()
-        self.assertEqual(len(rows), 1)
-        source_id, passed, reasons_json = rows[0]
-        self.assertEqual((source_id, passed), ("580061", 0))
-        self.assertIn("outside_posting_age_window", json.loads(reasons_json))
+        self.assertEqual(len(rows), 0)  # rejected jobs are not stored
 
     def test_multi_keyword_union_deduped_by_id(self):
         # Two keywords overlapping on one job ID: union has it once, and
@@ -895,8 +890,9 @@ class TestRunPipeline(unittest.TestCase):
         with mock.patch.object(collector, "fetch_text", side_effect=fake_fetch):
             code = run_pipeline(now=NOW)
         self.assertEqual(code, 0, self.stderr.getvalue())
-        rows = self._db_rows()
-        self.assertEqual(sorted(r[0] for r in rows), ["1", "2"])
+        # Deduplication check: 2 unique jobs collected (card_a and card_r;
+        # card_both is a duplicate of card_a and should not appear twice).
+        self.assertIn("Collected 2 unique job(s)", self.stdout.getvalue())
 
     def test_no_keywords_configured_treats_all_as_matches(self):
         self.cfg["include_keywords"] = []

@@ -595,12 +595,11 @@ class TestRunPipeline(unittest.TestCase):
         return json.loads((self.root / rel).read_text(encoding="utf-8"))
 
     def _db_rows(self):
-        """All stored jobs: (source_id, passed_filters, rejection reasons)."""
+        """All stored jobs: (source_id). Only passing jobs are stored."""
         db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
         try:
             return db.execute(
-                "SELECT source_id, passed_filters, rejection_reasons_json "
-                "FROM jobs ORDER BY source_id").fetchall()
+                "SELECT source_id FROM jobs ORDER BY source_id").fetchall()
         finally:
             db.close()
 
@@ -623,13 +622,11 @@ class TestRunPipeline(unittest.TestCase):
         self.assertIn("postedWithin=2", calls[0])
 
         # SQLite storage updated: the job passes all filters (remote, Europe,
-        # angular, fresh) and is stored as passed with its normalized
-        # payload.
+        # angular, fresh) and is stored with its normalized payload.
         rows = self._db_rows()
         self.assertEqual(len(rows), 1)
-        source_id, passed, reasons_json = rows[0]
-        self.assertEqual((source_id, passed), ("796", 1))
-        self.assertEqual(json.loads(reasons_json), [])
+        source_id = rows[0][0]
+        self.assertEqual(source_id, "796")
 
         stored = self._db_job("796")
         self.assertEqual(stored["source"], NAME)
@@ -652,17 +649,11 @@ class TestRunPipeline(unittest.TestCase):
         code, _ = self._run(pages)
         self.assertEqual(code, 0, self.stderr.getvalue())
         self.assertIn("Keyword matches: 1", self.stdout.getvalue())
-        # The shared evaluate() would reject it, but the skills-aware gate
-        # keeps it out of the rejection reasons.
+        # The job passes the skills-aware gate and is stored.
         rows = self._db_rows()
         self.assertEqual(len(rows), 1)
-        source_id, passed, reasons_json = rows[0]
+        source_id = rows[0][0]
         self.assertEqual(source_id, "797")
-        # The collector's summary-level filter kept it as a keyword match
-        # (ingest() uses the shared evaluate(), which records the
-        # skills-unaware rejection reason).
-        self.assertEqual(json.loads(reasons_json),
-                         ["no_include_keyword_match"])
 
     def test_stale_job_is_rejected(self):
         offer = _offer("798", posted_at="2026-12-10T10:30:00.000Z")
@@ -671,9 +662,7 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(code, 0, self.stderr.getvalue())
 
         rows = self._db_rows()
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0][1], 0)  # rejected
-        self.assertIn("outside_posting_age_window", json.loads(rows[0][2]))
+        self.assertEqual(len(rows), 0)  # rejected jobs are not stored
 
     def test_missing_posted_at_rejected_as_unknown_date(self):
         offer = _offer("799", posted_at="")
@@ -681,9 +670,7 @@ class TestRunPipeline(unittest.TestCase):
         code, _ = self._run(pages)
         self.assertEqual(code, 0, self.stderr.getvalue())
         rows = self._db_rows()
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0][1], 0)  # rejected
-        self.assertIn("posting_date_unknown", json.loads(rows[0][2]))
+        self.assertEqual(len(rows), 0)  # rejected jobs are not stored
 
     def test_region_rejected(self):
         # North America region is not in the configured [Europe, Worldwide].
@@ -692,21 +679,16 @@ class TestRunPipeline(unittest.TestCase):
         code, _ = self._run(pages)
         self.assertEqual(code, 0, self.stderr.getvalue())
         rows = self._db_rows()
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0][1], 0)  # rejected
-        self.assertIn("region_not_allowed", json.loads(rows[0][2]))
+        self.assertEqual(len(rows), 0)  # rejected jobs are not stored
 
     def test_worldwide_region_passes(self):
         offer = _offer("801", location="Anywhere, United States")
         pages = {1: _page([offer], has_more=False)}
         code, _ = self._run(pages)
         self.assertEqual(code, 0, self.stderr.getvalue())
-        db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
-        try:
-            rows = db.execute("SELECT passed_filters FROM jobs").fetchall()
-        finally:
-            db.close()
-        self.assertEqual(rows, [(1,)])
+        rows = self._db_rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], "801")
 
     def test_no_keywords_configured_treats_all_as_matches(self):
         self.cfg["include_keywords"] = []
