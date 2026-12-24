@@ -131,7 +131,7 @@ Rules:
 - Every evidence "quote" must be an EXACT verbatim substring of the job description. Never invent or paraphrase quotes.
 - If a check finds nothing relevant: has_location_restriction=false, restriction_types=[], restricted_locations=[], required_languages=[], conflicting_languages=[], conflicting_aspects=[], evidence=[].
 - "confidence" must be a number between 0 and 1.
-- Keep each "reasoning" string under 60 words so the JSON stays compact."""
+- Keep each "reasoning" string under 12 words so the JSON stays compact."""
 
 
 def build_user_prompt(job: dict[str, Any], prefs: dict[str, Any],

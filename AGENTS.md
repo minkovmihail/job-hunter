@@ -1,5 +1,11 @@
 # AGENTS.md
 
+## Asking questions
+
+- You may ask me questions **at any time** whenever something is unclear or a decision is needed.
+- **Ask instead of assuming.** If you are unsure about intent, preferences, or the right approach, ask — don't guess.
+- If you find yourself in a reasoning loop (going back and forth between options without converging), stop and ask me rather than burning more turns on speculation.
+
 ## Environment setup (easy to miss)
 
 - The `jobhunter` package must be installed once: `pip install --user --break-system-packages -e .`
