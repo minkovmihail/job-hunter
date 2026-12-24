@@ -206,7 +206,8 @@ def fetch_response(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
                    total_timeout: int = DOWNLOAD_TOTAL_TIMEOUT,
                    throttle: DomainThrottle | None = None,
                    opener: Callable[..., Any] | None = None,
-                   headers: dict[str, str] | None = None) -> FetchResult:
+                   headers: dict[str, str] | None = None,
+                   data: bytes | None = None) -> FetchResult:
     """Fetch ``url`` and return the decoded body plus response metadata.
 
     The single fetch primitive shared by every collector and the stage-2
@@ -214,7 +215,9 @@ def fetch_response(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
     failure; never returns an error result. Retries temporary failures
     with backoff + jitter (Retry-After honored, capped); permanent
     failures are never retried. ``throttle`` applies per-domain
-    politeness; ``total_timeout`` is the overall deadline.
+    politeness; ``total_timeout`` is the overall deadline. ``data`` is an
+    optional request body (bytes): when set, the request becomes a POST
+    (used by the jobgether MCP provider's JSON-RPC calls).
     """
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -235,7 +238,8 @@ def fetch_response(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
         if throttle is not None:
             throttle.acquire(domain)
         try:
-            req = urllib.request.Request(url, headers=dict(send_headers))
+            req = urllib.request.Request(url, headers=dict(send_headers),
+                                         data=data)
             remaining = deadline - time.monotonic()
             read_timeout = max(1.0, min(float(timeout), remaining))
             try:
@@ -319,11 +323,13 @@ def fetch_text(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
                total_timeout: int = DOWNLOAD_TOTAL_TIMEOUT,
                throttle: DomainThrottle | None = None,
                opener: Callable[..., Any] | None = None,
-               headers: dict[str, str] | None = None) -> str:
+               headers: dict[str, str] | None = None,
+               data: bytes | None = None) -> str:
     """Fetch ``url`` and return the decoded text body.
 
     Thin wrapper around :func:`fetch_response` for callers that only need
     the body; raises :class:`FetchError` with full diagnostics on failure.
+    ``data`` is passed through as an optional request body (POST).
     """
     return fetch_response(
         url,
@@ -332,4 +338,5 @@ def fetch_text(url: str, *, timeout: int = DOWNLOAD_CONNECT_TIMEOUT,
         throttle=throttle,
         opener=opener,
         headers=headers,
+        data=data,
     ).text

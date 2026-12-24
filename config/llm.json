@@ -3,7 +3,7 @@
   "provider": "janas",
   "model": "qwen4-35b-a3b-gq4km",
   "base_url": "http://127.0.0.1:8080/v1",
-  "api_key_env": null,
+  "api_key_env": "GROQ_API_KEY",
   "max_tokens": 2048,
   "temperature": 0.0,
   "timeout_seconds": 300,

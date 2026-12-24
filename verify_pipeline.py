@@ -58,6 +58,7 @@ def main():
     checks.append(check_file(ROOT / "jobhunter/collectors/remotejobdaily/collector.py", "RemoteJobDaily collector"))
     checks.append(check_file(ROOT / "jobhunter/collectors/jobgether/collector.py", "Jobgether collector"))
     checks.append(check_file(ROOT / "jobhunter/evalpipeline/cli.py", "Stage-2 evaluator CLI"))
+    checks.append(check_file(ROOT / "jobhunter/evalpipeline/source_providers.py", "Stage-2 source providers"))
 
     print("\nTests:")
     checks.append(check_file(ROOT / "tests/remotejobdaily/test_update_pipeline.py", "Pipeline tests"))

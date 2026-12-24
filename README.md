@@ -220,9 +220,18 @@ with exponential backoff, honoring `Retry-After` when the server sends it.
 Permanent failures (401/403/404/410) are reported and **never** retried or
 bypassed. Each job record carries a machine-readable `error_kind`
 (`http_403`, `http_429`, `timeout`, `network`, `cookie_wall`,
-`javascript_required`, `missing_description`, …) plus the HTTP status and
-retry count, so failures are diagnosable from
+`javascript_required`, `missing_description`, `source_api_*`, …) plus the
+HTTP status and retry count, so failures are diagnosable from
 `description_download_report.json`.
+
+Before any HTML fetch, a **source provider** is consulted for sources that
+publish an official public agent API instead of downloadable HTML.
+jobgether.com's pages sit behind Cloudflare (plain fetches get 403), so its
+descriptions are fetched from the official public MCP server
+(`/astroapi/ai/mcp`, `getJob` tool, no auth) — plain text/Markdown, never
+HTML. Provider successes are cached like any other description; provider
+failures fall through to the normal HTML download path and are recorded
+with a `source_api_*` error kind (never treated as permanent failures).
 
 Extraction is attempted in order of reliability:
 
@@ -394,6 +403,9 @@ those remain stage-1/filter concerns.
 
 - Some job boards block automated requests (HTTP 403) or serve content only
   via JavaScript; those jobs appear as download failures and go to review.
+  Sources with an official public agent API (currently jobgether.com, via
+  its MCP `getJob` tool) are instead served from that API, so their
+  descriptions download successfully.
 - HTML structure varies per board, so extraction falls back to a generic
   render when no structured description container exists; very sparse pages
   are rejected rather than misreported.
@@ -470,6 +482,7 @@ job-hunter/
 │       ├── browser.py              # Optional headless-browser rendering fallback
 │       ├── extractor.py            # HTML → description text (JSON-LD, selectors, regex)
 │       ├── downloader.py           # Downloads via common.http, record schema, caching
+│       ├── source_providers.py     # Source-specific description providers (jobgether MCP getJob)
 │       ├── ai.py                   # AIClient, prompts (location/language/profile), response validation
 │       ├── evaluate.py             # Sequential AI evaluation + evaluation cache
 │       ├── export.py               # approved/rejected/review JSON export
@@ -485,6 +498,7 @@ job-hunter/
 │   ├── test_eval_config.py     # Stage 2: config/hash tests
 │   ├── test_eval_extractor.py  # Stage 2: description extraction tests
 │   ├── test_eval_downloader.py # Stage 2: download/retry/cache tests
+│   ├── test_eval_source_providers.py # Stage 2: source-provider (jobgether MCP) tests
 │   ├── test_eval_ai.py         # Stage 2: AI response validation tests
 │   ├── test_eval_evaluate.py   # Stage 2: sequential evaluation + scenarios
 │   ├── test_eval_export.py     # Stage 2: export tests

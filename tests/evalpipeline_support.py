@@ -55,6 +55,16 @@ from jobhunter.evalpipeline.evaluate import PROMPT_VERSION, evaluate_one, phase_
 from jobhunter.evalpipeline.export import export_decisions
 from jobhunter.evalpipeline.extractor import ExtractionError, extract_description
 from jobhunter.evalpipeline.report import write_html_report
+from jobhunter.evalpipeline.source_providers import (
+    JOBGETHER_MCP_URL,
+    PROVIDER_EXTRACT_KIND,
+    PROVIDER_HTTP_KIND,
+    PROVIDER_MISSING_OFFER_KIND,
+    JobgetherMcpProvider,
+    ProviderOutcome,
+    get_description_from_source,
+    get_provider,
+)
 
 
 # Helpers: fake HTTP

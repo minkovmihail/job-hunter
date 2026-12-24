@@ -36,6 +36,7 @@ from .extractor import (
     extract_description,
 )
 from .recovery import recover_description
+from .source_providers import get_description_from_source
 
 ERROR_KIND_DESCRIPTIONS = {
     "invalid_url": "URL is not http(s)",
@@ -57,12 +58,23 @@ ERROR_KIND_DESCRIPTIONS = {
         "page appears to be an ATS embed shell; description could not be "
         "recovered (manual review recommended)"
     ),
+    "source_api_http_error": (
+        "source API request failed (temporary; retried on later runs)"
+    ),
+    "source_api_missing_offer": (
+        "source API reports the offer as missing or closed (temporary)"
+    ),
+    "source_api_extract_failed": (
+        "source API response contained no usable description (temporary)"
+    ),
     "unknown": "unclassified failure",
 }
 
 # Bumped when download/extraction behavior changes so stale cached records
 # (from older versions) are re-downloaded.
-DOWNLOAD_CACHE_VERSION = 2
+# v3: source providers (jobgether MCP getJob) added; the permanent
+# http_403 cache entries recorded before the provider existed are stale.
+DOWNLOAD_CACHE_VERSION = 3
 
 
 def _cache_version_ok(rec: dict[str, Any]) -> bool:
@@ -353,6 +365,30 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
                     record[field] = cached[field]
             record["download_status"] = "cached"
             record["cache_hit"] = True
+            return record
+
+        # Source provider (e.g. jobgether's official MCP API): sources whose
+        # HTML pages sit behind a bot wall are served from their sanctioned
+        # public agent API instead. Successes are cached like any other
+        # description; provider failures fall through to the HTML path.
+        outcome = get_description_from_source(job, throttle, opener=opener)
+        if outcome is not None and outcome.success:
+            record = dict(job)
+            record["description_text"] = outcome.text
+            record["extraction_method"] = outcome.method
+            record["download_status"] = "success"
+            record["download_cache_version"] = DOWNLOAD_CACHE_VERSION
+            record["content_hash"] = sha256_text(outcome.text or "")
+            record["downloaded_at"] = now_iso()
+            record["http_status"] = None
+            record["final_url"] = url or None
+            record["error_kind"] = None
+            record["download_error"] = None
+            record["cache_hit"] = False
+            record.update(outcome.details)
+            record["failed_at"] = None
+            emit(f"[{n}/{len(jobs)}] Fetched {label(job)} "
+                 f"via source API ({outcome.method})")
             return record
 
         # Permanent-failure caching: 401/403/404/410 from a previous run are
