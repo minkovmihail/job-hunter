@@ -29,4 +29,4 @@
 
 ## Where to look
 
-- `README.md` is thorough and current (pipeline steps, stage 2 flags, troubleshooting, full project tree) — consult it before reading code.
+- `README.md` is a brief overview (quick start, pipeline diagram, config pointers) — the detailed docs live in `docs/` (`docs/pipeline.md` for stage 1, `docs/ai-evaluation.md` for stage 2, `docs/development.md` for the project tree and conventions).
