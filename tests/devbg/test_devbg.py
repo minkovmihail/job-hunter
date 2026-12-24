@@ -812,7 +812,17 @@ class TestRunPipeline(unittest.TestCase):
     def _read(self, rel: str):
         return json.loads((self.root / rel).read_text(encoding="utf-8"))
 
-    def test_success_writes_all_exports_and_updates_db(self):
+    def _db_rows(self):
+        """All stored jobs: (source_id, passed_filters, rejection reasons)."""
+        db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
+        try:
+            return db.execute(
+                "SELECT source_id, passed_filters, rejection_reasons_json "
+                "FROM jobs ORDER BY source_id").fetchall()
+        finally:
+            db.close()
+
+    def test_success_updates_db_and_prints_summary(self):
         card = _card("580061", posted_text="21 дек.")
         pages = {1: _listing([card], total=1)}
         detail = _detail(date_iso="2026-12-20")
@@ -826,29 +836,26 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(calls[1],
                          "https://dev.bg/company/jobads/acme-senior-angular-developer/")
 
-        # Raw snapshot.
-        snapshot = self._read("data/raw/devbg/latest.json")
-        self.assertEqual(snapshot["source"], NAME)
-        self.assertEqual(snapshot["count"], 1)
-        self.assertEqual(snapshot["jobs"][0]["source_id"], "580061")
-        self.assertEqual(snapshot["jobs"][0]["posted_at"], "2026-12-20T00:00:00+00:00")
-
-        # Keyword matches export.
-        kw = self._read("data/processed/keyword_matches.json")
-        self.assertEqual(kw["count"], 1)
-        self.assertEqual(kw["jobs"][0]["source_id"], "580061")
-
         # SQLite storage updated: the job passes all filters (София,Bulgaria,
-        # Europe, angular) and is stored as passed.
+        # Europe, angular) and is stored as passed, with its normalized
+        # payload (exact posted date from the detail page).
+        rows = self._db_rows()
+        self.assertEqual(len(rows), 1)
+        source_id, passed, reasons_json = rows[0]
+        self.assertEqual((source_id, passed), ("580061", 1))
+        self.assertEqual(json.loads(reasons_json), [])
         db = sqlite3.connect(self.root / "data" / "jobs.sqlite3")
         try:
-            rows = db.execute("SELECT source, source_id, passed_filters FROM jobs").fetchall()
+            stored = json.loads(db.execute(
+                "SELECT job_json FROM jobs").fetchone()[0])
         finally:
             db.close()
-        self.assertEqual(rows, [("devbg", "580061", 1)])
+        self.assertEqual(stored["source"], NAME)
+        self.assertEqual(stored["source_id"], "580061")
+        self.assertEqual(stored["posted_at"], "2026-12-20T00:00:00+00:00")
 
-        # all_jobs.json export.
-        self.assertEqual(self._read("data/processed/all_jobs.json")["count"], 1)
+        # Summary reports the keyword match.
+        self.assertIn("Keyword matches: 1", self.stdout.getvalue())
 
     def test_stale_job_is_rejected_without_detail_fetch(self):
         # "15 дек." is unambiguously outside the 2-day window: no detail
@@ -859,10 +866,11 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(code, 0, self.stderr.getvalue())
         self.assertEqual(len(calls), 1)  # no detail fetch
 
-        rejected = self._read("data/processed/rejected_jobs.json")
-        self.assertEqual(rejected["count"], 1)
-        self.assertIn("outside_posting_age_window",
-                      rejected["jobs"][0]["_rejection_reasons"])
+        rows = self._db_rows()
+        self.assertEqual(len(rows), 1)
+        source_id, passed, reasons_json = rows[0]
+        self.assertEqual((source_id, passed), ("580061", 0))
+        self.assertIn("outside_posting_age_window", json.loads(reasons_json))
 
     def test_multi_keyword_union_deduped_by_id(self):
         # Two keywords overlapping on one job ID: union has it once, and
@@ -887,11 +895,8 @@ class TestRunPipeline(unittest.TestCase):
         with mock.patch.object(collector, "fetch_text", side_effect=fake_fetch):
             code = run_pipeline(now=NOW)
         self.assertEqual(code, 0, self.stderr.getvalue())
-        snapshot = self._read("data/raw/devbg/latest.json")
-        self.assertEqual(snapshot["count"], 2)
-        self.assertEqual(
-            sorted(j["source_id"] for j in snapshot["jobs"]), ["1", "2"]
-        )
+        rows = self._db_rows()
+        self.assertEqual(sorted(r[0] for r in rows), ["1", "2"])
 
     def test_no_keywords_configured_treats_all_as_matches(self):
         self.cfg["include_keywords"] = []
@@ -902,8 +907,9 @@ class TestRunPipeline(unittest.TestCase):
         pages = {1: _listing([card], total=1)}
         code, _ = self._run(pages, detail_html=_detail(date_iso="2026-12-20"))
         self.assertEqual(code, 0, self.stderr.getvalue())
-        kw = self._read("data/processed/keyword_matches.json")
-        self.assertEqual(kw["count"], 1)
+        rows = self._db_rows()
+        self.assertEqual(len(rows), 1)
+        self.assertIn("Keyword matches: 1", self.stdout.getvalue())
 
     def test_all_fetch_failures_preserve_outputs_and_exit_1(self):
         from jobhunter.common.http import FetchError
@@ -913,7 +919,6 @@ class TestRunPipeline(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("preserving previous outputs", self.stderr.getvalue())
         # Nothing written.
-        self.assertFalse((self.root / "data" / "raw" / "devbg" / "latest.json").exists())
         self.assertFalse((self.root / "data" / "jobs.sqlite3").exists())
 
     def test_no_jobs_collected_exits_1_with_warning(self):

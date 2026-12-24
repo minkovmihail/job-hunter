@@ -32,17 +32,17 @@ job-hunter/
 │   │   ├── remotejobdaily/
 │   │   │   └── collector.py    # Collector contract entry point (run() -> int)
 │   │   ├── jsgurujobs/
-│   │   │   ├── collector.py    # JSGuruJobs collector (fetch, parse, filter, export)
+│   │   │   ├── collector.py    # JSGuruJobs collector (fetch, parse, filter, store)
 │   │   │   ├── fetcher.py      # Site URL builders + listing parsing
 │   │   │   ├── parser.py       # Listing/detail parsing
 │   │   │   └── filters.py      # Keyword filtering on top of shared evaluate()
 │   │   ├── devbg/
-│   │   │   ├── collector.py    # dev.bg collector (fetch, parse, filter, export)
+│   │   │   ├── collector.py    # dev.bg collector (fetch, parse, filter, store)
 │   │   │   ├── fetcher.py      # Site URL builders + results-counter parsing
 │   │   │   ├── parser.py       # Listing/detail parsing + year-less date inference
 │   │   │   └── filters.py      # Keyword filtering on top of shared evaluate()
 │   │   └── jobgether/
-│   │       ├── collector.py    # Jobgether collector (JSON API, fetch, filter, export)
+│   │       ├── collector.py    # Jobgether collector (JSON API, fetch, filter, store)
 │   │       ├── fetcher.py      # API URL builders + response-envelope parsing
 │   │       ├── parser.py       # Offer parsing + geo-string → regions mapping
 │   │       └── filters.py      # Keyword filtering on top of shared evaluate()
@@ -53,8 +53,8 @@ job-hunter/
 │   │   ├── jobs.py             # Stable job identifier (job_key)
 │   │   ├── keywords.py         # Skills-aware include-keyword gate
 │   │   ├── dates.py            # Detail-fetch decision + posted_at estimation
-│   │   ├── pipeline.py         # Collector scaffolding: run wrapper, config, export, summary
-│   │   └── storage.py          # Deterministic evaluation, SQLite, export
+│   │   ├── pipeline.py         # Collector scaffolding: run wrapper, config, filter pass, summary
+│   │   └── storage.py          # Deterministic evaluation, SQLite ingest, shortlist query
 │   ├── remotejobdaily/         # RemoteJobDaily library (source, search index)
 │   │   ├── source.py               # Fetch and normalize
 │   │   ├── search_index.py         # Search-index implementation (locked; parity-tested)
@@ -69,9 +69,10 @@ job-hunter/
 │   │   ├── downloader.py           # Downloads via common.http, record schema, caching
 │   │   ├── source_providers.py     # Source-specific description providers (jobgether MCP getJob)
 │   │   ├── ai.py                   # AIClient, prompts (location/language/profile), response validation
+│   │   ├── cache.py                # SQLite stage-2 caches (descriptions + evaluations)
 │   │   ├── evaluate.py             # Sequential AI evaluation + evaluation cache
-│   │   ├── export.py               # approved/rejected/review JSON export
-│   │   └── report.py               # pretty HTML report (results.html)
+│   │   ├── export.py               # approved/rejected/review classification
+│   │   └── report.py               # pretty HTML report (results.html at repo root)
 ├── config/
 │   ├── filters.json            # Filter configuration (+ location preferences for stage 2)
 │   └── llm.json                # Runtime LLM settings + stage-2 check knobs (languages, profile_description)
@@ -91,7 +92,8 @@ job-hunter/
 │   ├── test_eval_source_providers.py # Stage 2: source-provider (jobgether MCP) tests
 │   ├── test_eval_ai.py         # Stage 2: AI response validation tests
 │   ├── test_eval_evaluate.py   # Stage 2: sequential evaluation + scenarios
-│   ├── test_eval_export.py     # Stage 2: export tests
+│   ├── test_eval_cache.py      # Stage 2: SQLite cache tests
+│   ├── test_eval_export.py     # Stage 2: classification tests
 │   ├── test_eval_report.py     # Stage 2: HTML report tests
 │   ├── test_eval_cli.py        # Stage 2: CLI argument tests
 │   ├── jsgurujobs/             # JSGuruJobs collector tests
@@ -106,7 +108,8 @@ job-hunter/
 │   │   ├── test_search_index.py    # Search-index tests
 │   │   ├── test_shard_refresh.py   # Shard refresh tests
 │   │   └── test_search_parity.py   # Site search-parity regression tests
-├── data/                   # (gitignored) raw/processed/jobs.sqlite3
+├── data/                   # (gitignored) raw/ + jobs.sqlite3
+├── results.html                # Stage-2 report output (gitignored)
 └── README.md                   # This file (kept brief; details live in docs/)
 ```
 
@@ -153,10 +156,10 @@ python3 verify_pipeline.py
 - **stdlib only** — no third-party runtime dependencies (no
   requests/bs4/pytest). Don't add deps. `beautifulsoup4`/`lxml` are optional
   runtime accelerators for stage-2 extraction only.
-- **Atomic writes everywhere** — all exports go through `write_json()` /
-  atomic file replacement; the pipeline never deletes existing outputs on
-  failure.
-- `data/` (raw, processed, sqlite3) is gitignored.
+- **Atomic writes everywhere** — `results.html` is written via temp file +
+  rename; SQLite writes are committed transactions; the pipeline never
+  deletes existing outputs on failure.
+- `data/` (raw, sqlite3) and the root `results.html` are gitignored.
 - `jobhunter/remotejobdaily/search_index.py` is intentionally **locked**: it
   mirrors the site's search JS, verified by parity regression tests against
   `scripts/collectors/remotejobdaily/site_search_sim.js`. Don't "improve"

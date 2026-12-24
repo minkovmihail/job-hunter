@@ -1,10 +1,11 @@
 # AI Evaluation — Stage 2: Location, Language & Profile Fit
 
 Stage 2 reads shortlisted jobs **directly from the SQLite history database**
-(`data/jobs.sqlite3`, rows whose latest filter evaluation passed, opened
-read-only), downloads each job's full description from the original job board,
-and asks the configured AI model to evaluate it. It never re-runs stage 1 and
-never fetches job boards for anything beyond descriptions.
+(`data/jobs.sqlite3`, rows whose latest filter evaluation passed — the
+`jobs` table itself is never modified), downloads each job's full description
+from the original job board, and asks the configured AI model to evaluate it.
+It never re-runs stage 1 and never fetches job boards for anything beyond
+descriptions.
 
 The model evaluates each job in three areas:
 
@@ -41,10 +42,10 @@ python3 scripts/evaluate_job_locations.py --skip-download --reevaluate
 # Force fresh downloads and fresh evaluations
 python3 scripts/evaluate_job_locations.py --refresh --reevaluate
 
-# Custom database / output directory
+# Custom database / output location
 python3 scripts/evaluate_job_locations.py \
   --db data/jobs.sqlite3 \
-  --output-dir data/processed \
+  --output-dir . \
   --workers 4
 ```
 
@@ -53,7 +54,7 @@ python3 scripts/evaluate_job_locations.py \
 | Flag | Effect |
 |------|--------|
 | `--db` | SQLite database to read shortlisted jobs from (default `data/jobs.sqlite3`) |
-| `--output-dir` | Where all outputs are written (default `data/processed`) |
+| `--output-dir` | Directory for `results.html` (default: the repo root) |
 | `--workers` | Download thread count (default 8) |
 | `--refresh` | Re-download all descriptions even if cached |
 | `--skip-download` | Skip downloading; evaluate saved descriptions |
@@ -69,7 +70,7 @@ downloadable descriptions, or AI config error.
 
 ### Phase 1 — concurrent download
 
-Shortlisted jobs are read from the database (read-only; newest-posted first)
+Shortlisted jobs are read from the database (newest-posted first)
 and their descriptions are downloaded with a `ThreadPoolExecutor` (default 8
 workers). A per-domain throttle (max 2 concurrent requests, 0.5 s minimum
 interval) keeps requests polite, and requests carry browser-style headers.
@@ -81,8 +82,8 @@ are reported and **never** retried or bypassed. Each job record carries a
 machine-readable `error_kind` (`http_403`, `http_429`, `timeout`, `network`,
 `cookie_wall`, `javascript_required`, `missing_description`,
 `embed_shell_unrecovered`, `source_api_*`, …) plus the HTTP status and retry
-count, so failures are diagnosable from
-`description_download_report.json`.
+count, so failures are diagnosable from the cached record (`error_kind`,
+`error`, `http_status`, `retries` per job in the `description_cache` table).
 
 **Source providers** are consulted before any HTML fetch, for sources that
 publish an official public agent API instead of downloadable HTML.
@@ -199,6 +200,11 @@ fails fast with a clear message instead of falling back to anything.
 
 ## Caching
 
+Both stage-2 caches live in the same SQLite database as the jobs
+(`data/jobs.sqlite3`), in two extra tables — `description_cache` and
+`evaluation_cache`. The `jobs` table is never modified. There are no JSON
+cache files.
+
 - **Descriptions** are cached by content hash + stable job id (`source_id`,
   falling back to URL) + downloader cache version. A cached description is
   reused when the URL is unchanged; `--refresh` forces re-download;
@@ -217,29 +223,26 @@ fails fast with a clear message instead of falling back to anything.
 
 ## Output files
 
+Stage 2 has exactly one output file:
+
 ```
-data/processed/job_descriptions.json            — Descriptions + metadata (all jobs)
-data/processed/description_download_report.json — Per-job download status/errors
-data/processed/location_evaluations.json        — Full AI evaluation state (cache source)
-data/processed/location_approved.json           — decision: compatible on all checks ⭐
-data/processed/location_rejected.json           — decision: incompatible on any check
-data/processed/location_review.json             — uncertain / AI errors / missing descriptions
-data/processed/results.html                     — Pretty HTML report (all three sections) ⭐
+results.html    — Pretty HTML report (Approved / Review / Rejected) ⭐
 ```
 
-All exports preserve every original job field, attach the description text,
-and are written atomically. Each evaluated record carries the full
+…written to the repo root (or `--output-dir`), atomically. Everything else —
+the shortlist input, the description cache, the evaluation cache — lives in
+`data/jobs.sqlite3`. Each evaluated record in the report carries the full
 `location_evaluation` object (per-check sub-verdicts for `location`,
-`language` and `profile_fit`, plus the combined `decision`), and rejected
-jobs a `decision_reason` string naming the failing check(s). Jobs with no
-downloadable description or AI errors always land in `location_review.json`
-for manual review.
+`language` and `profile_fit`, plus the combined `decision`); rejected jobs a
+`decision_reason` string naming the failing check(s). Jobs with no
+downloadable description or AI errors always land in the Review section for
+manual review.
 
 ## HTML report (`results.html`)
 
-Every stage-2 run also renders a self-contained HTML report (no external
-assets) from the three decision JSON files, with three sections — Approved,
-Review, Rejected — each a table with one row per job:
+Every stage-2 run renders a self-contained HTML report (no external assets)
+from the classified job sections, with three sections — Approved, Review,
+Rejected — each a table with one row per job:
 
 | Title | Posted At | Company | Source | Category | Reason |
 |-------|-----------|---------|--------|----------|--------|
@@ -297,4 +300,4 @@ those remain stage-1/filter concerns.
   render when no structured description container exists; very sparse pages
   are rejected rather than misreported.
 - The AI's judgment is a filter, not a guarantee: ambiguous listings are
-  routed to `location_review.json` for human review by design.
+  routed to the Review section of `results.html` for human review by design.

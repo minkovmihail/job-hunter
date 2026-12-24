@@ -1,10 +1,12 @@
 """HTTP downloading for the stage-2 evaluation pipeline (Phase 1).
 
 Adapts the shared fetch primitive (:mod:`jobhunter.common.http`) to the
-pipeline's record/report schemas: ``download_url()`` returns a result dict
-and never raises, ``download_job()`` adds extraction + optional
+pipeline's record schema: ``download_url()`` returns a result dict and
+never raises, ``download_job()`` adds extraction + optional
 headless-browser fallback, and ``phase_download()`` orchestrates the
-concurrent download phase with caching.
+concurrent download phase with caching. The merged records are returned
+in-memory and persisted by the caller (SQLite cache); no files are written
+here.
 """
 from __future__ import annotations
 
@@ -12,7 +14,6 @@ import threading
 import urllib.parse
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
 from typing import Any, Callable
 
 from jobhunter.common.http import (
@@ -25,7 +26,7 @@ from jobhunter.common.http import (
     fetch_response,
 )
 from jobhunter.common.jobs import job_key
-from jobhunter.common.json_io import now_iso, sha256_text, write_json
+from jobhunter.common.json_io import now_iso, sha256_text
 
 from .browser import BROWSER_RENDER_ENABLED, render_with_headless_browser
 from .completeness import extraction_suspicion
@@ -322,7 +323,6 @@ def _attempt_recovery(html_text: str, url: str, throttle: DomainThrottle,
 
 def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
                    existing_descriptions: dict[str, dict[str, Any]],
-                   output_path: Path, report_path: Path,
                    opener: Callable[..., Any] | None = None,
                    progress: Callable[[str], None] | None = None) -> dict[str, dict[str, Any]]:
     """Run the concurrent download phase. Returns {job_key: record}."""
@@ -332,7 +332,6 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
     emit("")
 
     results: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
-    report_entries: list[dict[str, Any]] = []
     lock = threading.Lock()
     counter = {"done": 0}
     throttle = DomainThrottle()
@@ -476,11 +475,10 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
         elif old and _cache_version_ok(old):
             merged[key] = old
 
-    # Download report (one entry per job in input order).
+    # Failure-type breakdown for diagnostics.
     success = failed = cached = 0
-    for job in jobs:
-        key = job_key(job)
-        rec = merged.get(key, {})
+    failures_by_kind: dict[str, int] = {}
+    for rec in merged.values():
         status = rec.get("download_status", "failed")
         if status == "success":
             success += 1
@@ -488,48 +486,8 @@ def phase_download(jobs: list[dict[str, Any]], workers: int, refresh: bool,
             cached += 1
         else:
             failed += 1
-        report_entries.append({
-            "source_id": job.get("source_id"),
-            "title": job.get("title"),
-            "company": job.get("company"),
-            "url": job.get("url"),
-            "download_status": status,
-            "http_status": rec.get("http_status"),
-            "final_url": rec.get("final_url"),
-            "extraction_method": rec.get("extraction_method"),
-            "content_hash": rec.get("content_hash"),
-            "downloaded_at": rec.get("downloaded_at"),
-            "error": rec.get("download_error"),
-            "error_kind": rec.get("error_kind"),
-            "retries": rec.get("retries", 0),
-            "cache_hit": rec.get("cache_hit", False),
-            "note": rec.get("note"),
-        })
-
-    # Failure-type breakdown for diagnostics.
-    failures_by_kind: dict[str, int] = {}
-    for rec in merged.values():
-        if rec.get("download_status") == "failed":
             kind = rec.get("error_kind") or "unknown"
             failures_by_kind[kind] = failures_by_kind.get(kind, 0) + 1
-
-    descriptions_payload = {
-        "generated_at": now_iso(),
-        "count": len(merged),
-        "descriptions": list(merged.values()),
-    }
-    write_json(output_path, descriptions_payload)
-
-    report_payload = {
-        "generated_at": now_iso(),
-        "count": len(report_entries),
-        "success": success,
-        "cached": cached,
-        "failed": failed,
-        "failures_by_kind": failures_by_kind,
-        "jobs": report_entries,
-    }
-    write_json(report_path, report_payload)
 
     emit(f"\n[{len(jobs)}/{len(jobs)}] Download complete")
     emit(f"\nSuccessful: {success}")

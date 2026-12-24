@@ -1,7 +1,7 @@
 # Pipeline — Stage 1: Collect & Filter
 
-Stage 1 collects jobs from job boards, applies deterministic filters, stores
-results in SQLite, and exports JSON. It is fully manual (no scheduler).
+Stage 1 collects jobs from job boards, applies deterministic filters, and
+stores results in SQLite. It is fully manual (no scheduler).
 
 ## The collector runner
 
@@ -35,7 +35,7 @@ to add a collector**. See [Adding a new collector](development.md#adding-a-new-c
 
 All collectors share the same polite fetch behavior (≥1 s between requests to
 the same site), the same filter evaluation (`jobhunter/common/storage.py`),
-the same SQLite ingest, and the same atomic JSON exports.
+and the same SQLite ingest.
 
 ## Shared building blocks (`jobhunter/common/`)
 
@@ -46,7 +46,7 @@ the same SQLite ingest, and the same atomic JSON exports.
 | `jobs.py` | Stable job identifier (`job_key`) |
 | `keywords.py` | Skills-aware include-keyword gate (title/company/skills) for collectors whose site search covers more than title + company |
 | `dates.py` | Detail-fetch decision + `posted_at` estimation |
-| `pipeline.py` | Collector scaffolding: step printing, exception → exit-code mapping, config loading, filter pass, export (STEP G), run summary (STEP H) |
+| `pipeline.py` | Collector scaffolding: step printing, exception → exit-code mapping, config loading, filter pass, run summary (STEP H) |
 | `storage.py` | Deterministic filter evaluation, SQLite schema + ingest, read-only shortlist query |
 
 ## Filters
@@ -126,26 +126,21 @@ The SQLite database at `data/jobs.sqlite3` is the single source of truth:
 - The full normalized job payload in `job_json`
 
 Stage 2 reads shortlisted jobs (`passed_filters=1`, newest-first) from this
-database **read-only** — it never modifies it.
+database — the `jobs` table is never modified by stage 2 (its caches live in
+separate tables, see [docs/ai-evaluation.md](ai-evaluation.md#caching)).
 
 ## Output files
 
-Each collector run writes (atomically):
+Each collector run writes:
 
 ```
-data/raw/<source>/latest.json          — raw dataset snapshot (per source)
-data/processed/all_jobs.json           — all normalized jobs
-data/processed/keyword_matches.json    — jobs matching include_keywords
-data/processed/rejected_jobs.json      — rejected jobs with reasons
-data/jobs.sqlite3                      — complete history database
+data/jobs.sqlite3                      — complete history database (the only stage-1 output)
 ```
 
-Note: all collectors currently share the same `data/processed/` file names,
-so when you run several collectors in one session the last one to run wins
-for those JSON files; the SQLite database accumulates all sources.
-
-RemoteJobDaily additionally writes raw snapshots and shards under
-`data/raw/remotejobdaily/`.
+There are no JSON exports. RemoteJobDaily additionally keeps raw artifacts
+under `data/raw/remotejobdaily/`: the latest HTML snapshot
+(`jobs_snapshot.html`) and the search-index shards — both are caches for the
+search behavior above, not outputs.
 
 ## Scope
 
@@ -154,5 +149,5 @@ Stage 1:
 - ✅ Fetches and stores jobs manually (no scheduler)
 - ✅ Preserves RemoteJobDaily's search-index format
 - ✅ Applies all configured filters deterministically
-- ✅ Exports JSON with atomic writes
+- ✅ Stores all results in SQLite (atomic upserts)
 - ✅ Tracks job history with deduplication

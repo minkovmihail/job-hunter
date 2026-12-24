@@ -1,17 +1,16 @@
-"""Export evaluated jobs to approved/rejected/review JSON files.
+"""Classify evaluated jobs into approved/rejected/review sections.
 
 The AI verdict covers three checks (location, language, profile fit): a
 job is approved only when all three sub-decisions are "compatible",
 rejected when any is "incompatible"; everything else (uncertain, AI
-error, missing description) goes to review.
+error, missing description) goes to review. Classification is done
+in-memory; the only stage-2 output is the HTML report.
 """
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from jobhunter.common.jobs import job_key
-from jobhunter.common.json_io import now_iso, write_json
 
 # Check sub-keys in display order (used for reason strings).
 _CHECK_KEYS = ("location", "language", "profile_fit")
@@ -50,10 +49,15 @@ def _decision_reason(ev: dict[str, Any]) -> str:
     return "; ".join(parts)
 
 
-def export_decisions(jobs: list[dict[str, Any]],
-                     descriptions: dict[str, dict[str, Any]],
-                     evaluations: dict[str, dict[str, Any]],
-                     out_dir: Path) -> dict[str, Path]:
+def classify_jobs(jobs: list[dict[str, Any]],
+                  descriptions: dict[str, dict[str, Any]],
+                  evaluations: dict[str, dict[str, Any]]
+                  ) -> dict[str, list[dict[str, Any]]]:
+    """Split shortlisted jobs into {"approved", "review", "rejected"}
+    record lists. Each record carries the original job fields plus the
+    downloaded description (when available) and the evaluation; rejected
+    records get a ``decision_reason``, review records a ``review_reason``.
+    """
     approved, rejected, review = [], [], []
     for job in jobs:
         key = job_key(job)
@@ -79,23 +83,10 @@ def export_decisions(jobs: list[dict[str, Any]],
             rejected.append(record)
         else:
             # uncertain, AI error, no description, or not yet evaluated
-            record["review_reason"] = (                ev.get("error") if status == "error"
+            record["review_reason"] = (ev.get("error") if status == "error"
                 else "no successfully downloaded description" if status == "no_description"
                 else _decision_reason(ev) if decision else "not evaluated"
             )
             review.append(record)
 
-    paths = {
-        "approved": out_dir / "location_approved.json",
-        "rejected": out_dir / "location_rejected.json",
-        "review": out_dir / "location_review.json",
-    }
-    # No payload-level "source": jobs come from every stage-1 source and each
-    # record carries its own "source" field.
-    for name, items in (("approved", approved), ("rejected", rejected), ("review", review)):
-        write_json(paths[name], {
-            "generated_at": now_iso(),
-            "count": len(items),
-            "jobs": items,
-        })
-    return paths
+    return {"approved": approved, "review": review, "rejected": rejected}

@@ -20,6 +20,8 @@ from evalpipeline_support import (
     valid_ai_response,
 )
 
+from jobhunter.evalpipeline import cache
+
 
 class TestSequentialEvaluation(unittest.TestCase):
     def setUp(self):
@@ -35,23 +37,26 @@ class TestSequentialEvaluation(unittest.TestCase):
         self.prefs = load_location_preferences(
             {"locations": ["Remote"], "regions": ["Worldwide"]})
 
-    def test_evaluations_are_sequential(self):
+    def _run(self, client, cached=None, reevaluate=False, profile=None,
+             persist=None):
+        return phase_evaluate(self.jobs, self.descs, self.prefs,
+                              cached or {}, reevaluate, client,
+                              profile=profile, persist=persist,
+                              progress=lambda msg: None)
+
+    def test_never_concurrent(self):
         ai_client = FakeAI([
             json.dumps(valid_ai_response("compatible")),
             json.dumps(valid_ai_response("incompatible")),
             json.dumps(valid_ai_response("compatible")),
         ])
-        with tempfile.TemporaryDirectory() as tmp:
-            phase_evaluate(self.jobs, self.descs, self.prefs,
-                           Path(tmp) / "ev.json", False, ai_client)
+        self._run(ai_client)
         self.assertEqual(len(ai_client.calls), 3)
         self.assertEqual(ai_client.max_concurrent, 1)  # never concurrent
 
     def test_ai_failure_not_marked_compatible(self):
         ai_client = FakeAI([AIError("endpoint down")] * 3)
-        with tempfile.TemporaryDirectory() as tmp:
-            results = phase_evaluate(self.jobs, self.descs, self.prefs,
-                                     Path(tmp) / "ev.json", False, ai_client)
+        results = self._run(ai_client)
         for rec in results.values():
             self.assertEqual(rec["status"], "error")
             self.assertNotEqual(rec.get("decision"), "compatible")
@@ -59,66 +64,74 @@ class TestSequentialEvaluation(unittest.TestCase):
 
     def test_malformed_json_retried_then_error(self):
         ai_client = FakeAI(["not json at all", "still not json"])
-        with tempfile.TemporaryDirectory() as tmp:
-            results = phase_evaluate(self.jobs[:1], self.descs, self.prefs,
-                                     Path(tmp) / "ev.json", False, ai_client)
+        results = phase_evaluate(self.jobs[:1], self.descs, self.prefs,
+                                 {}, False, ai_client, profile=None,
+                                 progress=lambda msg: None)
         rec = results[job_key(self.jobs[0])]
         self.assertEqual(rec["status"], "error")
         self.assertEqual(len(ai_client.calls), 2)  # one controlled retry
 
     def test_malformed_json_recovered_on_retry(self):
         ai_client = FakeAI(["broken", json.dumps(valid_ai_response("compatible"))])
-        with tempfile.TemporaryDirectory() as tmp:
-            results = phase_evaluate(self.jobs[:1], self.descs, self.prefs,
-                                     Path(tmp) / "ev.json", False, ai_client)
+        results = phase_evaluate(self.jobs[:1], self.descs, self.prefs,
+                                 {}, False, ai_client, profile=None,
+                                 progress=lambda msg: None)
         rec = results[job_key(self.jobs[0])]
         self.assertEqual(rec["status"], "evaluated")
         self.assertEqual(rec["decision"], "compatible")
 
-    def test_evaluations_file_written(self):
+    def test_persist_callback_receives_full_state(self):
         ai_client = FakeAI([json.dumps(valid_ai_response("compatible"))] * 3)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "ev.json"
-            phase_evaluate(self.jobs, self.descs, self.prefs, path, False, ai_client)
-            data = json.loads(path.read_text())
-        self.assertEqual(data["count"], 3)
-        self.assertEqual(len(data["evaluations"]), 3)
+        persisted: dict = {}
+        self._run(ai_client, persist=persisted.update)
+        self.assertEqual(len(persisted), 3)
+        self.assertTrue(all(rec["status"] == "evaluated"
+                            for rec in persisted.values()))
 
-    def test_repeated_runs_no_duplicate_evaluations(self):
+    def test_cache_roundtrip_through_sqlite(self):
+        """Descriptions + evaluations survive a DB roundtrip; a second run
+        with the cached state makes no AI calls."""
         ai_client = FakeAI([json.dumps(valid_ai_response("compatible"))] * 3)
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "ev.json"
-            first = phase_evaluate(self.jobs, self.descs, self.prefs,
-                                   path, False, ai_client)
-            # Second run: everything cached, no AI calls
-            second = phase_evaluate(self.jobs, self.descs, self.prefs,
-                                    path, False, ai_client)
-            data = json.loads(path.read_text())
-        self.assertEqual(len(data["evaluations"]), 3)
-        self.assertTrue(all(r.get("cache_hit") for r in second.values()))
+            db_path = Path(tmp) / "evals.db"
+            db = cache.connect(db_path)
+            try:
+                cached: dict = {}
+                self._run(ai_client, persist=cached.update)
+                cache.save_evaluations(db, cached)
+
+                loaded = cache.load_evaluations(db)
+                self.assertEqual(len(loaded), 3)
+                self.assertTrue(all(r["status"] == "evaluated"
+                                    for r in loaded.values()))
+
+                calls_before = len(ai_client.calls)
+                second = self._run(ai_client, cached=loaded)
+                self.assertEqual(len(ai_client.calls), calls_before)
+                self.assertTrue(all(r.get("cache_hit") for r in second.values()))
+            finally:
+                db.close()
 
     def test_reevaluate_forces_new_calls(self):
         ai_client = FakeAI([json.dumps(valid_ai_response("compatible"))] * 3)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "ev.json"
-            phase_evaluate(self.jobs, self.descs, self.prefs, path, False, ai_client)
-            first_call_count = len(ai_client.calls)
-            ai_client.responses = [json.dumps(valid_ai_response("compatible"))] * 3
-            phase_evaluate(self.jobs, self.descs, self.prefs, path, True, ai_client)
+        cached: dict = {}
+        self._run(ai_client, persist=cached.update)
+        first_call_count = len(ai_client.calls)
+        ai_client.responses = [json.dumps(valid_ai_response("compatible"))] * 3
+        self._run(ai_client, cached=cached, reevaluate=True)
         self.assertEqual(len(ai_client.calls), first_call_count + 3)
 
     def test_config_hash_change_triggers_reevaluation(self):
         ai_client = FakeAI([json.dumps(valid_ai_response("compatible"))] * 3)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "ev.json"
-            phase_evaluate(self.jobs, self.descs, self.prefs, path, False, ai_client)
-            new_prefs = load_location_preferences(
-                {"locations": ["Remote"], "regions": ["Europe"]})
-            self.assertNotEqual(new_prefs["hash"], self.prefs["hash"])
-            phase_evaluate(self.jobs, self.descs, new_prefs, path, False, ai_client)
-            data = json.loads(path.read_text())
+        self._run(ai_client)
+        new_prefs = load_location_preferences(
+            {"locations": ["Remote"], "regions": ["Europe"]})
+        self.assertNotEqual(new_prefs["hash"], self.prefs["hash"])
+        results = phase_evaluate(self.jobs, self.descs, new_prefs,
+                                 {}, False, ai_client, profile=None,
+                                 progress=lambda msg: None)
         self.assertTrue(all(r["config_hash"] == new_prefs["hash"]
-                            for r in data["evaluations"]))
+                            for r in results.values()))
 
     def test_profile_hash_change_triggers_reevaluation(self):
         profile1 = {"languages": ["English"], "profile_description": "",
@@ -127,40 +140,36 @@ class TestSequentialEvaluation(unittest.TestCase):
                     "profile_description": "backend dev",
                     "hash": sha256_text("profile-2")}
         ai_client = FakeAI([json.dumps(valid_ai_response("compatible"))] * 3)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "ev.json"
-            phase_evaluate(self.jobs, self.descs, self.prefs, path, False,
-                           ai_client, profile1)
-            first_calls = len(ai_client.calls)
-            # Same location prefs, different profile -> re-evaluation.
-            ai_client.responses = [json.dumps(valid_ai_response("compatible"))] * 3
-            phase_evaluate(self.jobs, self.descs, self.prefs, path, False,
-                           ai_client, profile2)
-            data = json.loads(path.read_text())
+        cached: dict = {}
+        self._run(ai_client, profile=profile1, persist=cached.update)
+        first_calls = len(ai_client.calls)
+        # Same location prefs, different profile -> re-evaluation.
+        ai_client.responses = [json.dumps(valid_ai_response("compatible"))] * 3
+        results = phase_evaluate(self.jobs, self.descs, self.prefs, cached,
+                                 False, ai_client, profile2,
+                                 progress=lambda msg: None)
         self.assertEqual(len(ai_client.calls), first_calls + 3)
         self.assertTrue(all(r["profile_hash"] == profile2["hash"]
-                            for r in data["evaluations"]))
+                            for r in results.values()))
 
     def test_profile_cached_on_second_run(self):
         profile = {"languages": ["English"], "profile_description": "dev",
                    "hash": sha256_text("profile-dev")}
         ai_client = FakeAI([json.dumps(valid_ai_response("compatible"))] * 3)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "ev.json"
-            phase_evaluate(self.jobs, self.descs, self.prefs, path, False,
-                           ai_client, profile)
-            first_calls = len(ai_client.calls)
-            second = phase_evaluate(self.jobs, self.descs, self.prefs, path,
-                                    False, ai_client, profile)
+        cached: dict = {}
+        self._run(ai_client, profile=profile, persist=cached.update)
+        first_calls = len(ai_client.calls)
+        second = phase_evaluate(self.jobs, self.descs, self.prefs, cached,
+                                False, ai_client, profile,
+                                progress=lambda msg: None)
         self.assertEqual(len(ai_client.calls), first_calls)  # no new AI calls
         self.assertTrue(all(r.get("cache_hit") for r in second.values()))
 
     def test_jobs_without_description_go_to_review(self):
         ai_client = FakeAI([])
         jobs = [make_job("9"), make_job("10")]
-        with tempfile.TemporaryDirectory() as tmp:
-            results = phase_evaluate(jobs, {}, self.prefs,
-                                     Path(tmp) / "ev.json", False, ai_client)
+        results = phase_evaluate(jobs, {}, self.prefs, {}, False, ai_client,
+                                 profile=None, progress=lambda msg: None)
         self.assertEqual(len(ai_client.calls), 0)
         for rec in results.values():
             self.assertEqual(rec["status"], "no_description")
@@ -180,13 +189,13 @@ class TestRestrictionScenarios(unittest.TestCase):
     def _evaluate(self, description, ai_response):
         job = make_job()
         ai_client = FakeAI([json.dumps(ai_response)])
-        with tempfile.TemporaryDirectory() as tmp:
-            results = phase_evaluate(
-                [job],
-                {job_key(job): {**job, "download_status": "success",
-                                "description_text": description,
-                                "content_hash": sha256_text(description)}},
-                self.prefs, Path(tmp) / "ev.json", False, ai_client)
+        results = phase_evaluate(
+            [job],
+            {job_key(job): {**job, "download_status": "success",
+                            "description_text": description,
+                            "content_hash": sha256_text(description)}},
+            self.prefs, {}, False, ai_client, profile=None,
+            progress=lambda msg: None)
         return results[job_key(job)], ai_client
 
     def test_prompt_includes_preferences_and_metadata(self):
@@ -265,13 +274,13 @@ class TestRestrictionScenarios(unittest.TestCase):
         job = make_job()
         desc = "Fully remote, worldwide."
         ai_client = FakeAI([json.dumps(valid_ai_response("uncertain"))])
-        with tempfile.TemporaryDirectory() as tmp:
-            results = phase_evaluate(
-                [job],
-                {job_key(job): {**job, "download_status": "success",
-                                "description_text": desc,
-                                "content_hash": sha256_text(desc)}},
-                empty_prefs, Path(tmp) / "ev.json", False, ai_client)
+        results = phase_evaluate(
+            [job],
+            {job_key(job): {**job, "download_status": "success",
+                            "description_text": desc,
+                            "content_hash": sha256_text(desc)}},
+            empty_prefs, {}, False, ai_client, profile=None,
+            progress=lambda msg: None)
         rec = results[job_key(job)]
         self.assertEqual(rec["decision"], "uncertain")
         self.assertIn("No location preferences", ai_client.calls[0][1])
@@ -301,14 +310,13 @@ class TestLanguageAndProfileScenarios(unittest.TestCase):
     def _evaluate(self, description, ai_response):
         job = make_job()
         ai_client = FakeAI([json.dumps(ai_response)])
-        with tempfile.TemporaryDirectory() as tmp:
-            results = phase_evaluate(
-                [job],
-                {job_key(job): {**job, "download_status": "success",
-                                "description_text": description,
-                                "content_hash": sha256_text(description)}},
-                self.prefs, Path(tmp) / "ev.json", False, ai_client,
-                self.profile)
+        results = phase_evaluate(
+            [job],
+            {job_key(job): {**job, "download_status": "success",
+                            "description_text": description,
+                            "content_hash": sha256_text(description)}},
+            self.prefs, {}, False, ai_client, self.profile,
+            progress=lambda msg: None)
         return results[job_key(job)], ai_client
 
     def test_prompt_includes_languages_and_profile(self):

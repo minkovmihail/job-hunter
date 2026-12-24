@@ -6,7 +6,10 @@ from any working directory once the package is installed.
 
 Shortlisted jobs are read directly from the SQLite history database
 (``data/jobs.sqlite3``, rows whose latest filter evaluation passed);
-no shortlist JSON file is involved. The database is opened read-only.
+no shortlist JSON file is involved. The ``jobs`` table itself is never
+modified — stage 2 only writes its own two cache tables in the same
+database file (descriptions + AI evaluations). The single output is
+``results.html`` at the repo root.
 
 Exit codes:
   0  evaluation completed
@@ -20,12 +23,18 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from jobhunter.common.jobs import job_key
 from jobhunter.common.json_io import load_json
 from jobhunter.common.storage import shortlisted_jobs
 from jobhunter.root import ENV_VAR, RootError, require_root
 
 from .ai import AIClient
+from .cache import (
+    connect as cache_connect,
+    descriptions_from_db,
+    evaluations_from_db,
+    save_descriptions,
+    save_evaluations,
+)
 from .config import (
     AIConfigError,
     load_candidate_profile,
@@ -34,12 +43,12 @@ from .config import (
 )
 from .downloader import phase_download
 from .evaluate import phase_evaluate
-from .export import export_decisions
+from .export import classify_jobs
 from .report import write_html_report
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Build the stage-2 argument parser (CLI contract preserved).
+    """Build the stage-2 argument parser.
 
     Default paths are derived from the repo root when JOB_HUNTER_ROOT is
     set; without it, defaults are relative to the current directory so
@@ -51,14 +60,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--db", default=str(root / "data" / "jobs.sqlite3"),
                         help="SQLite history database to read shortlisted jobs from (default: data/jobs.sqlite3)")
-    parser.add_argument("--output-dir", default=str(root / "data" / "processed"),
-                        help="Directory for all outputs (default: data/processed)")
+    parser.add_argument("--output-dir", default=None,
+                        help="Directory for results.html (default: the repo root)")
     parser.add_argument("--workers", type=int, default=8,
                         help="Number of download worker threads (default: 8)")
     parser.add_argument("--refresh", action="store_true",
                         help="Force re-download of all descriptions")
     parser.add_argument("--skip-download", action="store_true",
-                        help="Skip downloading; evaluate previously saved descriptions")
+                        help="Skip downloading; evaluate previously cached descriptions")
     parser.add_argument("--reevaluate", action="store_true",
                         help="Force AI re-evaluation even when a cached evaluation exists")
     parser.add_argument("--config", default=str(root / "config" / "filters.json"),
@@ -83,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(code) if isinstance(code, int) else 2
 
     db_path = Path(args.db)
-    out_dir = Path(args.output_dir)
+    out_dir = Path(args.output_dir) if args.output_dir else root
     config_path = Path(args.config)
     llm_config_path = Path(args.llm_config)
 
@@ -116,17 +125,16 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Location preferences: locations={prefs['locations'] or '(none)'} "
           f"regions={prefs['regions'] or '(none)'}")
 
-    descriptions_path = out_dir / "job_descriptions.json"
-    report_path = out_dir / "description_download_report.json"
-    evaluations_path = out_dir / "location_evaluations.json"
+    # Stage-2 caches (descriptions + evaluations) live in extra tables of
+    # the same database; the jobs table is never touched.
+    try:
+        cache_db = cache_connect(db_path)
+    except Exception as exc:
+        print(f"ERROR: could not open cache tables in {db_path}: {exc}", file=sys.stderr)
+        return 1
 
     # Load existing descriptions for caching.
-    existing_desc: dict[str, dict[str, Any]] = {}
-    existing = load_json(descriptions_path)
-    if isinstance(existing, dict):
-        for rec in existing.get("descriptions") or []:
-            if isinstance(rec, dict):
-                existing_desc[job_key(rec)] = rec
+    existing_desc: dict[str, dict[str, Any]] = descriptions_from_db(db_path)
 
     if args.skip_download:
         print("\nPHASE 1: DOWNLOADING DESCRIPTIONS — skipped (--skip-download)")
@@ -134,8 +142,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         descriptions = phase_download(
             jobs, args.workers, args.refresh, existing_desc,
-            descriptions_path, report_path,
         )
+        try:
+            save_descriptions(cache_db, descriptions)
+        except Exception as exc:
+            print(f"ERROR: could not save description cache: {exc}", file=sys.stderr)
+            return 1
 
     downloadable = {
         k: v for k, v in descriptions.items()
@@ -173,18 +185,27 @@ def main(argv: list[str] | None = None) -> int:
 
     client = AIClient(ai_config)
 
+    cached_evals = evaluations_from_db(db_path)
+
+    def persist_evaluations(results: dict[str, dict[str, Any]]) -> None:
+        try:
+            save_evaluations(cache_db, results)
+        except Exception as exc:
+            print(f"ERROR: could not save evaluation cache: {exc}", file=sys.stderr)
+
     evaluations = phase_evaluate(
-        jobs, downloadable, prefs, evaluations_path, args.reevaluate, client,
-        profile,
+        jobs, downloadable, prefs, cached_evals,
+        args.reevaluate, client, profile,
+        persist=persist_evaluations,
     )
 
-    paths = export_decisions(jobs, downloadable, evaluations, out_dir)
+    sections = classify_jobs(jobs, downloadable, evaluations)
 
     html_path = None
     if args.no_html:
         print("\nHTML report: skipped (--no-html)")
     else:
-        html_path = write_html_report(out_dir)
+        html_path = write_html_report(out_dir, sections)
         print(f"\nHTML report: {html_path}")
 
     compatible = sum(1 for e in evaluations.values() if e.get("decision") == "compatible")
@@ -204,17 +225,12 @@ def main(argv: list[str] | None = None) -> int:
     if no_desc:
         print(f"Missing descriptions: {no_desc}")
 
-    print("\nOutput files:")
-    print(f"  - {descriptions_path}")
-    print(f"  - {report_path}")
-    print(f"  - {evaluations_path}")
-    print(f"  - {paths['approved']}")
-    print(f"  - {paths['rejected']}")
-    print(f"  - {paths['review']}")
     if html_path:
+        print("\nOutput:")
         print(f"  - {html_path}")
     print("\n" + "=" * 70)
-    print("Stage 2 complete. Review location_review.json for uncertain/error cases.")
+    print("Stage 2 complete. Review the Review section of results.html for "
+          "uncertain/error cases.")
     print("=" * 70)
     return 0
 

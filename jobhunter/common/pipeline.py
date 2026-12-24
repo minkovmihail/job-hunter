@@ -2,9 +2,9 @@
 
 The pieces every collector needs, so each collector.py only contains its
 site-specific steps: ``print_step``, ``run_collector`` (exception → exit
-code mapping), ``load_config``, ``apply_filters``, ``export_jobs`` (STEP
-G) and ``print_summary`` (STEP H). Console output is shared; labels and
-counts are parameters.
+code mapping), ``load_config``, ``apply_filters`` and ``print_summary``
+(STEP H). Console output is shared; labels and counts are parameters.
+Stage 1 stores everything in SQLite; there are no JSON exports.
 """
 from __future__ import annotations
 
@@ -16,8 +16,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 from jobhunter.root import RootError
-
-from .json_io import write_json
 
 
 def print_step(step: str, message: str, **kwargs: Any) -> None:
@@ -80,32 +78,12 @@ def apply_filters(jobs: list[dict[str, Any]],
     return passed_jobs, rejected_jobs, rejection_reasons
 
 
-def export_jobs(root: Path, source: str, now_iso: str,
-                exports: list[tuple[Path, list[dict[str, Any]], dict[str, Any] | None]]
-                ) -> None:
-    """Write one export payload per entry (STEP G), printing each path.
-
-    ``exports`` is a list of (path, jobs, extra_fields); ``extra_fields``
-    (e.g. ``{"keywords": [...]}``) is merged into the payload between
-    ``generated_at`` and ``count``.
-    """
-    for path, jobs, extra in exports:
-        payload: dict[str, Any] = {"source": source, "generated_at": now_iso}
-        if extra:
-            payload.update(extra)
-        payload["count"] = len(jobs)
-        payload["jobs"] = jobs
-        write_json(path, payload)
-        print_step("G", f"  ✓ {path.relative_to(root)}")
-
-
 def print_summary(root: Path, source_label: str, collected_label: str,
                   collected: int, stats: dict[str, int],
                   include_keywords: list[str], keyword_matches: int,
                   passed_jobs: list[dict[str, Any]],
                   rejected_jobs: list[dict[str, Any]],
-                  rejection_reasons: Counter,
-                  export_paths: list[Path]) -> None:
+                  rejection_reasons: Counter) -> None:
     """Print the STEP H run summary (identical layout for every collector)."""
     print("\n" + "=" * 70)
     print("JOB UPDATE COMPLETE")
@@ -132,10 +110,6 @@ def print_summary(root: Path, source_label: str, collected_label: str,
         for reason, count in rejection_reasons.most_common(5):
             print(f"  - {reason}: {count:,}")
 
-    print("\nExports:")
-    for path in export_paths:
-        print(f"  - {path.relative_to(root)}")
-
     print("\n" + "=" * 70)
-    print("Run complete. Review exports above for next steps.")
+    print("Run complete. All results are stored in the SQLite database.")
     print("=" * 70 + "\n")

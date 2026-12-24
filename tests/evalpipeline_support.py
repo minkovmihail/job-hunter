@@ -52,7 +52,7 @@ from jobhunter.evalpipeline.downloader import (
     phase_download,
 )
 from jobhunter.evalpipeline.evaluate import PROMPT_VERSION, evaluate_one, phase_evaluate
-from jobhunter.evalpipeline.export import export_decisions
+from jobhunter.evalpipeline.export import classify_jobs
 from jobhunter.evalpipeline.extractor import ExtractionError, extract_description
 from jobhunter.evalpipeline.report import write_html_report
 from jobhunter.evalpipeline.source_providers import (

@@ -68,12 +68,9 @@ def main():
     print("\nData Files:")
     checks.append(check_file(ROOT / "data/jobs.sqlite3", "SQLite database"))
     checks.append(check_file(ROOT / "data/raw/remotejobdaily/jobs_snapshot.html", "HTML snapshot"))
-    checks.append(check_file(ROOT / "data/raw/remotejobdaily/latest.json", "Latest dataset"))
-    
+
     print("\nOutput Files:")
-    checks.append(check_file(ROOT / "data/processed/all_jobs.json", "All jobs"))
-    checks.append(check_file(ROOT / "data/processed/keyword_matches.json", "Keyword matches"))
-    checks.append(check_file(ROOT / "data/processed/rejected_jobs.json", "Rejected jobs"))
+    checks.append(check_file(ROOT / "results.html", "Stage-2 evaluation report"))
     
     print("\nDocumentation:")
     checks.append(check_file(ROOT / "README.md", "README"))

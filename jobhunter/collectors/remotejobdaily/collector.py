@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-RemoteJobDaily collector: fetch, normalize, filter, store, and export.
+RemoteJobDaily collector: fetch, normalize, filter, and store.
 
 Honors the collector contract (NAME + run() -> int). Pipeline steps:
 fetch the latest jobs page, refresh search-index shards for configured
-keywords, keyword matching, deterministic filters, SQLite ingest, atomic
-JSON exports, summary. Writes are atomic; exit codes: 0 = success,
-1 = error, 130 = interrupted.
+keywords, keyword matching, deterministic filters, SQLite ingest, summary.
+Writes are atomic; exit codes: 0 = success, 1 = error, 130 = interrupted.
 """
 from __future__ import annotations
 
@@ -14,10 +13,8 @@ import sys
 from datetime import datetime, timezone
 
 from jobhunter.common.http import DomainThrottle, fetch_text
-from jobhunter.common.json_io import write_json
 from jobhunter.common.pipeline import (
     apply_filters,
-    export_jobs,
     load_config,
     print_step,
     print_summary,
@@ -64,17 +61,11 @@ def run_pipeline() -> int:
 
     raw_dir = root / "data" / "raw" / "remotejobdaily"
     shards_dir = raw_dir / "shards"
-    processed_dir = root / "data" / "processed"
     db_path = root / "data" / "jobs.sqlite3"
 
     latest_snapshot_html = raw_dir / "jobs_snapshot.html"
-    latest_snapshot_json = raw_dir / "latest.json"
-    all_jobs_path = processed_dir / "all_jobs.json"
-    keyword_matches_path = processed_dir / "keyword_matches.json"
-    rejected_path = processed_dir / "rejected_jobs.json"
 
     now = datetime.now(timezone.utc)
-    now_iso = now.isoformat()
 
     print_step("A", "Fetching latest RemoteJobDaily jobs page...")
 
@@ -87,7 +78,7 @@ def run_pipeline() -> int:
             print("WARNING: No jobs found in fetched page.", file=sys.stderr)
             return 1
 
-        # Normalize before writing snapshots to ensure data integrity
+        # Normalize before writing the snapshot to ensure data integrity
         normalized_jobs = []
         for raw_job in jobs_raw:
             try:
@@ -100,13 +91,12 @@ def run_pipeline() -> int:
             print("WARNING: Failed to normalize any jobs.", file=sys.stderr)
             return 1
 
-        # Save HTML and JSON snapshots atomically after successful normalization
+        # Save the HTML snapshot atomically after successful normalization
+        # (kept as a debugging artifact alongside the search-index shards).
         raw_dir.mkdir(parents=True, exist_ok=True)
         temp_html = latest_snapshot_html.with_suffix(".tmp")
         temp_html.write_text(html, encoding="utf-8")
         temp_html.replace(latest_snapshot_html)
-
-        write_json(latest_snapshot_json, data)
 
         print_step("A", f"✓ Fetched {len(jobs_raw)} jobs from {SOURCE_URL}")
 
@@ -192,19 +182,6 @@ def run_pipeline() -> int:
 
     print_step("F", f"✓ Inserted {stats['inserted']} new jobs, updated {stats['updated']} existing jobs")
 
-    print_step("G", "Exporting JSON files...")
-
-    try:
-        processed_dir.mkdir(parents=True, exist_ok=True)
-        export_jobs(root, NAME, now_iso, [
-            (all_jobs_path, normalized_jobs, None),
-            (keyword_matches_path, keyword_match_jobs, {"keywords": include_keywords}),
-            (rejected_path, rejected_jobs, None),
-        ])
-    except Exception as exc:
-        print_step("G", f"✗ Export failed: {exc}", file=sys.stderr)
-        return 1
-
     print_summary(
         root,
         source_label="RemoteJobDaily",
@@ -216,10 +193,6 @@ def run_pipeline() -> int:
         passed_jobs=passed_jobs,
         rejected_jobs=rejected_jobs,
         rejection_reasons=rejection_reasons,
-        export_paths=[
-            latest_snapshot_json, all_jobs_path, keyword_matches_path,
-            rejected_path,
-        ],
     )
 
     return 0

@@ -55,29 +55,31 @@ sqlite3 data/jobs.sqlite3 "SELECT source, title FROM jobs WHERE passed_filters=1
 **Stage 1 — collect & filter.** The runner discovers collectors in
 `jobhunter/collectors/<name>/` and runs each one (or a single named collector
 via `--collector`). Each collector fetches a job board, normalizes jobs,
-applies the deterministic filters from `config/filters.json`, stores results
-in the SQLite history database (`data/jobs.sqlite3`), and writes atomic JSON
-exports. See [docs/pipeline.md](docs/pipeline.md).
+applies the deterministic filters from `config/filters.json`, and stores
+results in the SQLite history database (`data/jobs.sqlite3`) — the database
+is the only stage-1 output. See [docs/pipeline.md](docs/pipeline.md).
 
 **Stage 2 — AI evaluation.** Reads the shortlisted jobs directly from the
-database (read-only), downloads each job's full description (with retries,
+database, downloads each job's full description (with retries,
 per-domain throttling, ATS-embed recovery, and source-API providers), then
 asks the AI model configured in `config/llm.json` to evaluate three checks —
-location restrictions, language requirements, and profile fit — and exports
-approved/rejected/review lists plus a pretty HTML report
-(`data/processed/results.html`). Stage 1 is never modified or re-run. See
+location restrictions, language requirements, and profile fit — and writes a
+single pretty HTML report (`results.html` at the repo root). Its description
+and evaluation caches live in extra tables of the same database; the `jobs`
+table is never modified. Stage 1 is never re-run. See
 [docs/ai-evaluation.md](docs/ai-evaluation.md).
 
 ```
 ┌─────────────┐   ┌──────────────────────┐   ┌─────────────────────┐
 │ job boards  │ → │ stage 1: collectors  │ → │ data/jobs.sqlite3   │
-│             │   │ (filter + export)    │   │ (shortlisted jobs)  │
+│             │   │ (filter + store)     │   │ (shortlisted jobs)  │
 └─────────────┘   └──────────────────────┘   └──────────┬──────────┘
-                                                        │ read-only
+                                                        │ read + cache tables
                                                         ▼
                                              ┌─────────────────────┐
                                              │ stage 2: AI         │
-                                             │ evaluation + report │
+                                             │ evaluation →        │
+                                             │ results.html        │
                                              └─────────────────────┘
 ```
 
@@ -103,10 +105,10 @@ truth for shortlisted jobs (jobs whose latest filter evaluation passed):
 data/jobs.sqlite3
 ```
 
-Stage-2 results land in `data/processed/` (`location_approved.json` ⭐,
-`location_rejected.json`, `location_review.json`, `results.html` ⭐) plus
-description caches and download/evaluation reports. Full details and the
-per-stage file lists are in the docs.
+Stage 2 has exactly one output file: `results.html` at the repo root (⭐),
+with the Approved / Review / Rejected sections. The stage-2 description and
+evaluation caches are stored in extra tables of `data/jobs.sqlite3`. Full
+details and the per-stage output lists are in the docs.
 
 ## Documentation
 
@@ -133,7 +135,7 @@ This implementation:
 ✅ Fetches and stores jobs manually (no scheduler)
 ✅ Preserves RemoteJobDaily's search-index format
 ✅ Applies all configured filters deterministically
-✅ Exports JSON with atomic writes
+✅ Stores all results in SQLite (atomic writes)
 ✅ Tracks job history with deduplication
 ✅ Downloads job descriptions concurrently and evaluates location restrictions, language requirements, and profile fit with the configured AI model (stage 2, in the `jobhunter.evalpipeline` package)
 

@@ -1,14 +1,13 @@
 """Pretty HTML report of stage-2 location-evaluation decisions.
 
-Reads the location_approved/review/rejected decision JSON files and renders
-a self-contained HTML page (inline CSS, escaped values, atomic write) with
-three sections. Rows are sorted by ``posted_at`` newest-first; unparseable
-timestamps sink to the bottom (tie-broken by URL).
+Renders the in-memory approved/review/rejected sections (from
+:func:`jobhunter.evalpipeline.export.classify_jobs`) as a self-contained
+HTML page (inline CSS, escaped values, atomic write) with three sections.
+Rows are sorted by ``posted_at`` newest-first; unparseable timestamps
+sink to the bottom (tie-broken by URL).
 """
 from __future__ import annotations
 
-import json
-import sys
 from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
@@ -25,23 +24,6 @@ SECTIONS: tuple[tuple[str, str, str], ...] = (
     ("review", "Review", "Uncertain, AI errors, or missing descriptions — manual review."),
     ("rejected", "Rejected", "Incompatible — a location restriction, language requirement, or profile conflict."),
 )
-
-
-def _load_jobs(path: Path) -> list[dict[str, Any]]:
-    """Load the ``jobs`` list from a decision JSON file (empty on problems)."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        print(f"WARNING: report section skipped, file not found: {path}", file=sys.stderr)
-        return []
-    except (json.JSONDecodeError, OSError) as exc:
-        print(f"WARNING: could not read {path}: {exc}", file=sys.stderr)
-        return []
-    jobs = data.get("jobs") if isinstance(data, dict) else None
-    if not isinstance(jobs, list):
-        print(f"WARNING: invalid decision file (no 'jobs' list): {path}", file=sys.stderr)
-        return []
-    return [job for job in jobs if isinstance(job, dict)]
 
 
 def _parse_posted_at(value: Any) -> datetime | None:
@@ -262,23 +244,19 @@ def _build_html(sections_data: list[tuple[str, list[dict[str, Any]]]],
 
 
 def write_html_report(out_dir: Path,
-                      approved_path: Path | None = None,
-                      review_path: Path | None = None,
-                      rejected_path: Path | None = None) -> Path:
-    """Render results.html from the three decision JSON files in ``out_dir``.
+                      sections: dict[str, list[dict[str, Any]]] | None = None
+                      ) -> Path:
+    """Render results.html from the classified job sections.
 
-    Missing or unreadable files render as empty sections (with a warning on
-    stderr). The write is atomic and returns the report path.
+    ``sections`` maps the section keys ("approved"/"review"/"rejected") to
+    job record lists (missing keys render as empty sections). The write is
+    atomic and returns the report path.
     """
     out_dir = Path(out_dir)
-    approved_path = approved_path or out_dir / "location_approved.json"
-    review_path = review_path or out_dir / "location_review.json"
-    rejected_path = rejected_path or out_dir / "location_rejected.json"
-
+    sections = sections or {}
     sections_data = [
-        ("approved", _load_jobs(approved_path)),
-        ("review", _load_jobs(review_path)),
-        ("rejected", _load_jobs(rejected_path)),
+        (key, sections.get(key) or [])
+        for key, _, _ in SECTIONS
     ]
     html = _build_html(sections_data, now_iso())
 

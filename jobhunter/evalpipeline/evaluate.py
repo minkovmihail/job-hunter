@@ -2,13 +2,13 @@
 
 Evaluations are strictly sequential (one AI request at a time). Cache
 invalidation uses content hash + location config hash + profile hash +
-prompt version.
+prompt version. The full evaluation state is handed to the caller's
+``persist`` callback (SQLite cache); no files are written here.
 """
 from __future__ import annotations
 
 import json
 from collections import OrderedDict
-from pathlib import Path
 from typing import Any, Callable
 
 from .ai import (
@@ -20,7 +20,7 @@ from .ai import (
     validate_ai_response,
 )
 from jobhunter.common.jobs import job_key
-from jobhunter.common.json_io import load_json, now_iso, write_json
+from jobhunter.common.json_io import now_iso
 
 from .config import AI_MAX_RETRIES
 
@@ -28,17 +28,6 @@ from .config import AI_MAX_RETRIES
 # also checks language requirements and candidate profile fit (v2:
 # citizenship/clearance requirements classified as work_authorization).
 PROMPT_VERSION = "loc-eval-v3"
-
-
-def load_cached_evaluations(path: Path) -> dict[str, dict[str, Any]]:
-    data = load_json(path)
-    if not isinstance(data, dict):
-        return {}
-    out = {}
-    for rec in data.get("evaluations") or []:
-        if isinstance(rec, dict) and rec.get("job_key"):
-            out[rec["job_key"]] = rec
-    return out
 
 
 def evaluation_cache_valid(rec: dict[str, Any], content_hash: str,
@@ -99,20 +88,24 @@ def _job_identity(job: dict[str, Any]) -> dict[str, Any]:
 def phase_evaluate(jobs: list[dict[str, Any]],
                    descriptions: dict[str, dict[str, Any]],
                    prefs: dict[str, Any],
-                   evaluations_path: Path,
+                   cached_evaluations: dict[str, dict[str, Any]],
                    reevaluate: bool,
                    client: AIClient,
                    profile: dict[str, Any] | None = None,
+                   persist: Callable[[dict[str, dict[str, Any]]], None] | None = None,
                    progress: Callable[[str], None] | None = None) -> dict[str, dict[str, Any]]:
     """Run the sequential AI evaluation phase. Returns {job_key: evaluation}.
 
     Evaluations are strictly sequential: one AI request at a time, in
     input order. `client` only needs a `.chat(system, user)` method.
+    ``cached_evaluations`` is the persisted cache ({job_key: record});
+    the full result is passed to ``persist`` (when given) so the caller
+    can store it.
     """
     emit = progress or (lambda msg: print(msg, flush=True))
     to_eval = [(job, descriptions.get(job_key(job))) for job in jobs]
 
-    cached = load_cached_evaluations(evaluations_path)
+    cached = cached_evaluations
     results: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
 
     evaluable: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -183,13 +176,8 @@ def phase_evaluate(jobs: list[dict[str, Any]],
             emit(f"    AI error: {exc}")
         results[key] = rec
 
-    # Persist full evaluation state (including errors so they can be retried).
-    write_json(evaluations_path, {
-        "generated_at": now_iso(),
-        "prompt_version": PROMPT_VERSION,
-        "config_hash": prefs["hash"],
-        "profile_hash": (profile or {}).get("hash", ""),
-        "count": len(results),
-        "evaluations": list(results.values()),
-    })
+    # Hand the full evaluation state (including errors so they can be
+    # retried) to the caller for persistence.
+    if persist:
+        persist(results)
     return results

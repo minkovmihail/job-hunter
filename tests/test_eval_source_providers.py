@@ -4,10 +4,8 @@ in the stage-2 download phase (jobgether MCP getJob provider).
 All HTTP interactions are mocked; no real external requests.
 """
 import json
-import tempfile
 import unittest
 import urllib.error
-from pathlib import Path
 from unittest.mock import patch
 
 from evalpipeline_support import (
@@ -263,14 +261,11 @@ class TestPhaseDownloadIntegration(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def _run(self, jobs, existing=None, opener=None, refresh=False):
-        with tempfile.TemporaryDirectory() as tmp:
-            merged = phase_download(
-                jobs, workers=2, refresh=refresh,
-                existing_descriptions=existing or {},
-                output_path=Path(tmp) / "d.json",
-                report_path=Path(tmp) / "r.json",
-                opener=opener, progress=lambda msg: None)
-            return merged
+        merged = phase_download(
+            jobs, workers=2, refresh=refresh,
+            existing_descriptions=existing or {},
+            opener=opener, progress=lambda msg: None)
+        return merged
 
     def test_jobgether_served_from_provider_no_html_fetch(self):
         calls = []
@@ -297,19 +292,14 @@ class TestPhaseDownloadIntegration(unittest.TestCase):
             calls.append(request.full_url)
             return mcp_response(SAMPLE_OFFER)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            first = phase_download(
-                [job], workers=1, refresh=False, existing_descriptions={},
-                output_path=Path(tmp) / "d.json",
-                report_path=Path(tmp) / "r.json",
-                opener=opener, progress=lambda msg: None)
-            existing = {k: dict(v) for k, v in first.items()}
-            calls.clear()
-            second = phase_download(
-                [job], workers=1, refresh=False, existing_descriptions=existing,
-                output_path=Path(tmp) / "d2.json",
-                report_path=Path(tmp) / "r2.json",
-                opener=opener, progress=lambda msg: None)
+        first = phase_download(
+            [job], workers=1, refresh=False, existing_descriptions={},
+            opener=opener, progress=lambda msg: None)
+        existing = {k: dict(v) for k, v in first.items()}
+        calls.clear()
+        second = phase_download(
+            [job], workers=1, refresh=False, existing_descriptions=existing,
+            opener=opener, progress=lambda msg: None)
         rec = second["id:6b29385f29a150d7359051d6"]
         self.assertEqual(rec["download_status"], "cached")
         self.assertTrue(rec.get("cache_hit"))

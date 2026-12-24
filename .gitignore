@@ -5,3 +5,4 @@ __pycache__/
 data/processed/*
 data/raw/*
 data/jobs.sqlite3
+results.html

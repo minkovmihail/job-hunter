@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-jsgurujobs.com collector: fetch, normalize, filter, store, and export.
+jsgurujobs.com collector: fetch, normalize, filter, and store.
 
 Honors the collector contract (NAME + run() -> int). Listing pages are
 server-rendered HTML at /jobs?search=<keyword>&work_mode=remote&
 remote_region=worldwide, 10 per page, newest-first. Cards carry only
 relative posted dates, so ambiguous jobs get one detail-page fetch to
 resolve the exact date. All other filters are applied locally (filters.py).
-Writes are atomic; exit codes: 0 = success, 1 = error, 130 = interrupted.
+All results are stored in the SQLite database; exit codes: 0 = success,
+1 = error, 130 = interrupted.
 """
 from __future__ import annotations
 
@@ -16,10 +17,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from jobhunter.common.http import DomainThrottle, FetchError, fetch_text
-from jobhunter.common.json_io import write_json
 from jobhunter.common.pipeline import (
     apply_filters,
-    export_jobs,
     load_config,
     print_step,
     print_summary,
@@ -160,17 +159,9 @@ def run_pipeline(now: datetime | None = None) -> int:
     if config is None:
         return 1
 
-    raw_dir = root / "data" / "raw" / "jsgurujobs"
-    processed_dir = root / "data" / "processed"
     db_path = root / "data" / "jobs.sqlite3"
 
-    latest_snapshot_json = raw_dir / "latest.json"
-    all_jobs_path = processed_dir / "all_jobs.json"
-    keyword_matches_path = processed_dir / "keyword_matches.json"
-    rejected_path = processed_dir / "rejected_jobs.json"
-
     now = now or datetime.now(timezone.utc)
-    now_iso = now.isoformat()
 
     print_step("A", "Fetching jsgurujobs listings...")
 
@@ -229,16 +220,6 @@ def run_pipeline(now: datetime | None = None) -> int:
     # Re-sort after date resolution (newest first, unresolved last).
     normalized_jobs.sort(key=lambda j: (j.get("posted_at") or "", str(j.get("source_id") or "")))
 
-    # Save JSON snapshot atomically.
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    snapshot_payload = {
-        "source": NAME,
-        "generated_at": now_iso,
-        "keywords": include_keywords,
-        "count": len(normalized_jobs),
-        "jobs": normalized_jobs,
-    }
-    write_json(latest_snapshot_json, snapshot_payload)
     print_step(
         "A",
         f"✓ Collected {len(normalized_jobs)} unique job(s) from {len(keywords)} search(es)",
@@ -273,19 +254,6 @@ def run_pipeline(now: datetime | None = None) -> int:
 
     print_step("F", f"✓ Inserted {stats['inserted']} new jobs, updated {stats['updated']} existing jobs")
 
-    print_step("G", "Exporting JSON files...")
-
-    try:
-        processed_dir.mkdir(parents=True, exist_ok=True)
-        export_jobs(root, NAME, now_iso, [
-            (all_jobs_path, normalized_jobs, None),
-            (keyword_matches_path, keyword_match_jobs, {"keywords": include_keywords}),
-            (rejected_path, rejected_jobs, None),
-        ])
-    except Exception as exc:
-        print_step("G", f"✗ Export failed: {exc}", file=sys.stderr)
-        return 1
-
     print_summary(
         root,
         source_label="jsgurujobs.com",
@@ -297,10 +265,6 @@ def run_pipeline(now: datetime | None = None) -> int:
         passed_jobs=passed_jobs,
         rejected_jobs=rejected_jobs,
         rejection_reasons=rejection_reasons,
-        export_paths=[
-            latest_snapshot_json, all_jobs_path, keyword_matches_path,
-            rejected_path,
-        ],
     )
 
     return 0

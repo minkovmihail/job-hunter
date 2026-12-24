@@ -1,12 +1,10 @@
 """Tests for jobhunter.evalpipeline.report: pretty HTML results report."""
-import json
-import re
 import tempfile
 import unittest
 from pathlib import Path
 
 from evalpipeline_support import (
-    export_decisions,
+    classify_jobs,
     job_key,
     make_job,
     sha256_text,
@@ -31,8 +29,8 @@ def _decision_jobs():
     return [j1, j2, j3, j4]
 
 
-def _write_decision_files(out_dir: Path):
-    """Export four jobs into approved/rejected/review with fixed decisions."""
+def _sections():
+    """Classify four jobs into approved/rejected/review with fixed decisions."""
     jobs = _decision_jobs()
     descriptions = {}
     for job in jobs:
@@ -51,14 +49,13 @@ def _write_decision_files(out_dir: Path):
         job_key(jobs[3]): {"job_key": job_key(jobs[3]), "status": "error",
                            "decision": None, "error": "AI down"},
     }
-    export_decisions(jobs, descriptions, evaluations, out_dir)
-    return jobs
+    return classify_jobs(jobs, descriptions, evaluations)
 
 
 class TestHtmlReport(unittest.TestCase):
     def _render(self, tmp, **kwargs):
-        _write_decision_files(Path(tmp))
-        return write_html_report(Path(tmp), **kwargs).read_text(encoding="utf-8")
+        sections = _sections()
+        return write_html_report(Path(tmp), sections).read_text(encoding="utf-8")
 
     def test_sections_and_headers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -105,14 +102,14 @@ class TestHtmlReport(unittest.TestCase):
             jobs = [make_job("1", title='A & B <script>', company="Co\"X",
                              url="https://example.com/?a=1&b=2")]
             jobs[0]["posted_at"] = "2026-12-01T08:00"
-            export_decisions(jobs, {}, {}, out)
-            html = write_html_report(out).read_text(encoding="utf-8")
+            sections = classify_jobs(jobs, {}, {})
+            html = write_html_report(out, sections).read_text(encoding="utf-8")
         self.assertIn("A &amp; B &lt;script&gt;", html)
         self.assertNotIn("<script>", html)
         self.assertIn("https://example.com/?a=1&amp;b=2", html)
         self.assertIn("Co&quot;X", html)
 
-    def test_missing_files_render_empty_sections(self):
+    def test_missing_sections_render_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
             html = write_html_report(Path(tmp)).read_text(encoding="utf-8")
         self.assertIn('id="approved"', html)
@@ -128,8 +125,7 @@ class TestHtmlReport(unittest.TestCase):
     def test_atomic_write_leaves_no_tmp(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            _write_decision_files(out)
-            path = write_html_report(out)
+            path = write_html_report(out, _sections())
             self.assertEqual(path, out / "results.html")
             self.assertTrue(path.exists())
             self.assertFalse(list(out.glob("*.tmp")))

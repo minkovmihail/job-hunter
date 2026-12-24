@@ -7,7 +7,7 @@ description: How to build a new job-board collector for the job-hunter pipeline 
 
 A collector is a self-contained package under `jobhunter/collectors/<name>/` that
 crawls one job board, normalizes jobs into the shared schema, applies filters,
-stores to SQLite, and exports JSON. Collectors are auto-discovered; never modify
+and stores everything to SQLite. Collectors are auto-discovered; never modify
 the runner to add one.
 
 ## 1. Contract (non-negotiable)
@@ -40,7 +40,7 @@ def run_pipeline(now: datetime | None = None) -> int:
 ```
 jobhunter/collectors/<name>/
 ├── __init__.py      # one-line docstring
-├── collector.py     # pipeline steps A–H, crawl loop, normalization
+├── collector.py     # pipeline steps A–H (no export step), crawl loop, normalization
 ├── fetcher.py       # URL builders + page-level parsing (counters/pagination)
 ├── parser.py        # listing-card + detail-page parsing, date logic
 └── filters.py       # collector-specific evaluate_<name>()
@@ -56,7 +56,7 @@ Before writing anything, check what already exists:
 
 - `jobhunter/common/http.py` — `fetch_text`, `DomainThrottle`, `FetchError`.
 - `jobhunter/common/pipeline.py` — `run_collector`, `load_config(root)`,
-  `apply_filters`, `export_jobs`, `print_step`, `print_summary`.
+  `apply_filters`, `print_step`, `print_summary`.
 - `jobhunter/common/storage.py` — `evaluate(job, cfg, now)` (deterministic
   rejection reasons), `ingest(jobs, cfg, db_path, now)` (SQLite upsert +
   `passed_filters` flag), `dedup_key`.
@@ -162,15 +162,13 @@ should be `None`/`""`/`[]`, not absent.
   `"Remote"`). Make the derivation idempotent. Ask the user before choosing
   a mapping — this is a judgment call, not a parse fact.
 
-## 8. Pipeline skeleton (steps A/C/E/F/G/H)
+## 8. Pipeline skeleton (steps A/C/E/F/H)
 
 Copy the structure of `jobhunter/collectors/jsgurujobs/collector.py` (or
-devbg). Steps: A fetch + date resolution + raw snapshot
-(`data/raw/<name>/latest.json`), C keyword matching, E deterministic filters
-(`apply_filters`), F `ingest` to SQLite, G `export_jobs` (all_jobs,
-keyword_matches, rejected_jobs — note these files are **shared across
-sources**; the payload is overwritten per source, matching existing
-behavior), H `print_summary`. All writes atomic (temp file → rename).
+devbg). Steps: A fetch + date resolution, C keyword matching, E
+deterministic filters (`apply_filters`), F `ingest` to SQLite (the only
+output — there are no JSON exports), H `print_summary`. Stage 1 writes
+nothing else; SQLite upserts are transactional.
 `run_pipeline` must not crash on a single bad job — the per-card skip rules
 in §4 apply end to end.
 
@@ -188,8 +186,9 @@ Mirror `tests/jsgurujobs/` and `tests/devbg/`:
   patch the collector module's imported name, not `jobhunter.common.http`.
 - End-to-end: temp dir as repo root via `mock.patch.dict("os.environ",
   {"JOB_HUNTER_ROOT": ...})`, write a temp `config/filters.json`, capture
-  stdout/stderr, call `run_pipeline(now=NOW)`, then assert on the exported
-  JSON files and the SQLite rows.
+  stdout/stderr, call `run_pipeline(now=NOW)`, then assert on the SQLite
+  rows (stored payloads, `passed_filters`, rejection reasons) and the
+  printed summary.
 - Cover: URL building, counter parsing, each badge/field variant, date edge
   cases (wrap, garbage, impossible), pagination stops (counter stop, stale
   stop on page 2+, empty page, first-page FetchError propagates, later-page
@@ -204,8 +203,7 @@ Mirror `tests/jsgurujobs/` and `tests/devbg/`:
 1. First verify live markup with small targeted fetches (counter totals, one
    card, one detail page) — cheap, catches fixture drift.
 2. **Back up `data/`** (`cp -a data /tmp/opencode/data-backup-...`) — the run
-   overwrites shared `data/processed/*.json` and mutates the tracked
-   `data/jobs.sqlite3`.
+   mutates the tracked `data/jobs.sqlite3`.
 3. Run: `JOB_HUNTER_ROOT=<repo> python3 -m jobhunter.runner --collector <name>`
    (note the `--collector` flag).
 4. Inspect outputs: counts, location/region distributions, posted-date
@@ -213,8 +211,7 @@ Mirror `tests/jsgurujobs/` and `tests/devbg/`:
    jobs against the live site.
 5. **Restore the user's pre-test `data/`** from the backup unless they asked
    for the data (check `git status` first — the db may carry uncommitted user
-   changes). `data/raw/` and `data/processed/` are gitignored; the sqlite db
-   is tracked.
+   changes). `data/raw/` is gitignored; the sqlite db is tracked.
 
 ## 11. Docs
 

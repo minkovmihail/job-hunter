@@ -23,6 +23,7 @@ class TestCommandLine(unittest.TestCase):
         self.assertFalse(args.no_html)
         self.assertTrue(args.db.endswith("jobs.sqlite3"))
         self.assertTrue(args.llm_config.endswith("llm.json"))
+        self.assertIsNone(args.output_dir)  # default: repo root
 
     def test_overrides(self):
         args = parse_args(["--workers", "12", "--refresh", "--skip-download",

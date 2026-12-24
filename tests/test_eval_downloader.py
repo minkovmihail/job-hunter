@@ -4,12 +4,9 @@ download diagnostics, download phase and caching.
 Mirrors the original test classes TestRetryAndClassification,
 TestDownloadDiagnostics, TestDownloading and TestCaching.
 """
-import json
-import tempfile
 import threading
 import unittest
 import urllib.error
-from pathlib import Path
 from unittest.mock import patch
 
 from evalpipeline_support import (
@@ -447,14 +444,10 @@ class TestDownloading(unittest.TestCase):
             "https://c.example.com/3": FakeResponse(SAMPLE_HTML.encode()),
         })
         with patch.object(http.time, "sleep"), patch.object(http.random, "uniform", lambda a, b: 0):
-            with tempfile.TemporaryDirectory() as tmp:
-                out = Path(tmp) / "desc.json"
-                report = Path(tmp) / "report.json"
-                merged = phase_download(jobs, workers=3, refresh=False,
-                                        existing_descriptions={},
-                                        output_path=out, report_path=report,
-                                        opener=opener,
-                                        progress=lambda msg: None)
+            merged = phase_download(jobs, workers=3, refresh=False,
+                                    existing_descriptions={},
+                                    opener=opener,
+                                    progress=lambda msg: None)
         self.assertEqual(len(merged), 3)
         self.assertEqual(merged["id:1"]["download_status"], "success")
         self.assertEqual(merged["id:2"]["download_status"], "failed")
@@ -474,11 +467,9 @@ class TestDownloading(unittest.TestCase):
             barrier.wait()  # all three must be in-flight simultaneously
             return FakeResponse(SAMPLE_HTML.encode())
 
-        with tempfile.TemporaryDirectory() as tmp:
-            merged = phase_download(
-                jobs, workers=3, refresh=False, existing_descriptions={},
-                output_path=Path(tmp) / "d.json", report_path=Path(tmp) / "r.json",
-                opener=opener, progress=lambda msg: None)
+        merged = phase_download(
+            jobs, workers=3, refresh=False, existing_descriptions={},
+            opener=opener, progress=lambda msg: None)
         self.assertTrue(all(r["download_status"] == "success" for r in merged.values()))
 
 
@@ -493,10 +484,9 @@ class TestCaching(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _run_phase(self, jobs, existing, tmp, refresh=False, opener=None):
+    def _run_phase(self, jobs, existing, refresh=False, opener=None):
         return phase_download(
             jobs, workers=2, refresh=refresh, existing_descriptions=existing,
-            output_path=Path(tmp) / "d.json", report_path=Path(tmp) / "r.json",
             opener=opener or make_opener({}), progress=lambda msg: None)
 
     def test_cache_reuse_same_url(self):
@@ -515,8 +505,7 @@ class TestCaching(unittest.TestCase):
             calls.append(request.full_url)
             return FakeResponse(SAMPLE_HTML.encode())
 
-        with tempfile.TemporaryDirectory() as tmp:
-            merged = self._run_phase([job], existing, tmp, opener=opener)
+        merged = self._run_phase([job], existing, opener=opener)
         self.assertEqual(merged["id:1"]["download_status"], "cached")
         self.assertEqual(calls, [])  # no download happened
 
@@ -530,8 +519,7 @@ class TestCaching(unittest.TestCase):
                      "content_hash": "abc"},  # no download_cache_version
         }
         opener = make_opener({"https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode())})
-        with tempfile.TemporaryDirectory() as tmp:
-            merged = self._run_phase([job], existing, tmp, opener=opener)
+        merged = self._run_phase([job], existing, opener=opener)
         self.assertEqual(merged["id:1"]["download_status"], "success")
         self.assertIn("reside in the United States",
                       merged["id:1"]["description_text"])
@@ -544,8 +532,7 @@ class TestCaching(unittest.TestCase):
                      "description_text": "old text", "content_hash": "abc"},
         }
         opener = make_opener({"https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode())})
-        with tempfile.TemporaryDirectory() as tmp:
-            merged = self._run_phase([job], existing, tmp, opener=opener)
+        merged = self._run_phase([job], existing, opener=opener)
         self.assertEqual(merged["id:1"]["download_status"], "success")
 
     def test_refresh_forces_redownload(self):
@@ -555,8 +542,7 @@ class TestCaching(unittest.TestCase):
                      "description_text": "old", "content_hash": "abc"},
         }
         opener = make_opener({"https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode())})
-        with tempfile.TemporaryDirectory() as tmp:
-            merged = self._run_phase([job], existing, tmp, refresh=True, opener=opener)
+        merged = self._run_phase([job], existing, refresh=True, opener=opener)
         self.assertEqual(merged["id:1"]["download_status"], "success")
         self.assertIn("reside in the United States", merged["id:1"]["description_text"])
 
@@ -572,8 +558,7 @@ class TestCaching(unittest.TestCase):
             "https://example.com/job/1": urllib.error.URLError("network down")
         })
         with patch.object(http.time, "sleep"), patch.object(http.random, "uniform", lambda a, b: 0):
-            with tempfile.TemporaryDirectory() as tmp:
-                merged = self._run_phase([job], existing, tmp, opener=opener)
+            merged = self._run_phase([job], existing, opener=opener)
         self.assertEqual(merged["id:1"]["download_status"], "cached")
         self.assertEqual(merged["id:1"]["description_text"],
                          "previous good description text")
@@ -590,19 +575,18 @@ class TestCaching(unittest.TestCase):
             "https://example.com/job/1": urllib.error.HTTPError(
                 "https://example.com/job/1", 403, "Forbidden", {}, None)
         })
-        with tempfile.TemporaryDirectory() as tmp:
-            first = self._run_phase([job], {}, tmp, opener=opener)
-            self.assertEqual(first["id:1"]["download_status"], "failed")
-            self.assertEqual(first["id:1"]["error_kind"], "http_403")
+        first = self._run_phase([job], {}, opener=opener)
+        self.assertEqual(first["id:1"]["download_status"], "failed")
+        self.assertEqual(first["id:1"]["error_kind"], "http_403")
 
-            calls = []
+        calls = []
 
-            def counting_opener(request, timeout=None):
-                calls.append(request.full_url)
-                return FakeResponse(SAMPLE_HTML.encode())
+        def counting_opener(request, timeout=None):
+            calls.append(request.full_url)
+            return FakeResponse(SAMPLE_HTML.encode())
 
-            existing = {k: dict(v) for k, v in first.items()}
-            second = self._run_phase([job], existing, tmp, opener=counting_opener)
+        existing = {k: dict(v) for k, v in first.items()}
+        second = self._run_phase([job], existing, opener=counting_opener)
 
         self.assertEqual(second["id:1"]["download_status"], "failed")
         self.assertEqual(second["id:1"]["error_kind"], "http_403")
@@ -616,18 +600,17 @@ class TestCaching(unittest.TestCase):
         opener = make_opener({
             "https://example.com/job/1": urllib.error.URLError("network down")
         })
-        with tempfile.TemporaryDirectory() as tmp:
-            first = self._run_phase([job], {}, tmp, opener=opener)
-            self.assertEqual(first["id:1"]["error_kind"], "network")
+        first = self._run_phase([job], {}, opener=opener)
+        self.assertEqual(first["id:1"]["error_kind"], "network")
 
-            calls = []
+        calls = []
 
-            def counting_opener(request, timeout=None):
-                calls.append(request.full_url)
-                return FakeResponse(SAMPLE_HTML.encode())
+        def counting_opener(request, timeout=None):
+            calls.append(request.full_url)
+            return FakeResponse(SAMPLE_HTML.encode())
 
-            existing = {k: dict(v) for k, v in first.items()}
-            second = self._run_phase([job], existing, tmp, opener=counting_opener)
+        existing = {k: dict(v) for k, v in first.items()}
+        second = self._run_phase([job], existing, opener=counting_opener)
 
         self.assertEqual(second["id:1"]["download_status"], "success")
         self.assertEqual(len(calls), 1)
@@ -639,9 +622,8 @@ class TestCaching(unittest.TestCase):
                      "url": job["url"]},
         }
         opener = make_opener({"https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode())})
-        with tempfile.TemporaryDirectory() as tmp:
-            merged = self._run_phase([job], existing, tmp, refresh=True,
-                                     opener=opener)
+        merged = self._run_phase([job], existing, refresh=True,
+                                 opener=opener)
         self.assertEqual(merged["id:1"]["download_status"], "success")
 
     def test_permanent_failure_kept_when_refreshed_and_still_failing(self):
@@ -651,12 +633,13 @@ class TestCaching(unittest.TestCase):
             "https://example.com/job/1": urllib.error.HTTPError(
                 "https://example.com/job/1", 404, "Not Found", {}, None)
         })
-        with tempfile.TemporaryDirectory() as tmp:
-            merged = self._run_phase([job], {}, tmp, refresh=True, opener=opener)
+        merged = self._run_phase([job], {}, refresh=True, opener=opener)
         self.assertEqual(merged["id:1"]["download_status"], "failed")
         self.assertEqual(merged["id:1"]["error_kind"], "http_404")
 
-    def test_report_includes_failure_kinds(self):
+    def test_failure_records_carry_diagnostics(self):
+        """Merged records keep the full failure diagnostics (status,
+        error_kind, http_status) for downstream phases."""
         jobs = [make_job("1"),
                 make_job("2", url="https://example.com/job/2")]
         opener = make_opener({
@@ -664,20 +647,13 @@ class TestCaching(unittest.TestCase):
             "https://example.com/job/2": urllib.error.HTTPError(
                 "https://example.com/job/2", 404, "Not Found", {}, None),
         })
-        with tempfile.TemporaryDirectory() as tmp:
-            report = Path(tmp) / "r.json"
-            phase_download(jobs, workers=2, refresh=False,
-                           existing_descriptions={},
-                           output_path=Path(tmp) / "d.json",
-                           report_path=report,
-                           opener=opener, progress=lambda msg: None)
-            rep = json.loads(report.read_text())
-        self.assertEqual(rep["success"], 1)
-        self.assertEqual(rep["failed"], 1)
-        self.assertEqual(rep["failures_by_kind"], {"http_404": 1})
-        entry = next(j for j in rep["jobs"] if j["source_id"] == "2")
-        self.assertEqual(entry["error_kind"], "http_404")
-        self.assertEqual(entry["http_status"], 404)
+        merged = phase_download(jobs, workers=2, refresh=False,
+                                existing_descriptions={},
+                                opener=opener, progress=lambda msg: None)
+        self.assertEqual(merged["id:1"]["download_status"], "success")
+        self.assertEqual(merged["id:2"]["download_status"], "failed")
+        self.assertEqual(merged["id:2"]["error_kind"], "http_404")
+        self.assertEqual(merged["id:2"]["http_status"], 404)
 
     def test_repeated_runs_no_duplicates(self):
         jobs = [make_job("1"), make_job("2")]
@@ -685,25 +661,18 @@ class TestCaching(unittest.TestCase):
             "https://example.com/job/1": FakeResponse(SAMPLE_HTML.encode()),
             "https://example.com/job/2": FakeResponse(SAMPLE_HTML.encode()),
         })
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "d.json"
-            report = Path(tmp) / "r.json"
-            first = phase_download(jobs, workers=2, refresh=False,
-                                   existing_descriptions={},
-                                   output_path=out, report_path=report,
-                                   opener=opener, progress=lambda msg: None)
-            existing = {k: v for k, v in first.items()}
-            second = phase_download(jobs, workers=2, refresh=False,
-                                    existing_descriptions=existing,
-                                    output_path=out, report_path=report,
-                                    opener=opener, progress=lambda msg: None)
-            data = json.loads(out.read_text())
-            self.assertEqual(data["count"], 2)
-            ids = [r["source_id"] for r in data["descriptions"]]
-            self.assertEqual(sorted(ids), ["1", "2"])
-            rep = json.loads(report.read_text())
-            self.assertEqual(rep["count"], 2)
-            self.assertEqual(rep["cached"], 2)
+        first = phase_download(jobs, workers=2, refresh=False,
+                               existing_descriptions={},
+                               opener=opener, progress=lambda msg: None)
+        existing = {k: v for k, v in first.items()}
+        second = phase_download(jobs, workers=2, refresh=False,
+                                existing_descriptions=existing,
+                                opener=opener, progress=lambda msg: None)
+        self.assertEqual(len(second), 2)
+        ids = sorted(r["source_id"] for r in second.values())
+        self.assertEqual(ids, ["1", "2"])
+        self.assertTrue(all(r["download_status"] == "cached"
+                            for r in second.values()))
 
 
 if __name__ == "__main__":
